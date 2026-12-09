@@ -345,7 +345,8 @@ def test_a_zero_exit_without_a_table_is_sea_error_not_a_result(
     tmp_path, motif_db, fake_sea, text
 ):
     """`--version` anywhere on the line makes SEA 5.5.9 print `5.5.9` and exit
-    0, having written no table in either mode."""
+    0, having written no table in either mode. The run raises and leaves no
+    sea.tsv behind: neither the earlier run's table nor SEA's stdout."""
     p, c = _tiny(tmp_path)
     out = tmp_path / "out"
     if not text:
@@ -371,6 +372,8 @@ def test_a_zero_exit_without_a_table_is_sea_error_not_a_result(
         f"  command: {fake_sea.exe} {mode} --p {p} --n {c} --m {motif_db} --version\n"
         "  stderr: "
     )
+    # The error says there is no table at that path, so no file may be there.
+    assert not good.exists(), f"a run that raised left sea.tsv: {good.read_text()!r}"
 
 
 @pytest.mark.parametrize("returncode", [1, 0])
@@ -545,6 +548,32 @@ def test_a_sea_failure_carries_its_stderr_and_leaves_no_table(
     assert not good.exists(), (
         "the earlier run's sea.tsv survived a failed run in the same directory"
     )
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_zero_exit_without_a_table_leaves_no_sea_tsv(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """The fake's `--version` reply, checked against the binary: SEA exits 0
+    having printed its version and no table. That is SeaError, and the version
+    string is not left behind as sea.tsv."""
+    out = tmp_path / "out"
+    good = run_sea(primary_fasta, enrichment_db, out, control=control_fasta)
+    assert good.is_file()  # positive control, and the stale table for below
+
+    with pytest.raises(SeaError) as e:
+        run_sea(
+            primary_fasta,
+            enrichment_db,
+            out,
+            control=control_fasta,
+            extra=["--version"],
+        )
+    assert str(e.value).startswith(
+        f"sea exited 0 but produced no results table at {good}\n"
+    )
+    assert not good.exists(), f"a run that raised left sea.tsv: {good.read_text()!r}"
 
 
 # SEA's message when its HTML template has no data section, as the bioconda
