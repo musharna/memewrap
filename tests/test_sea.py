@@ -9,8 +9,10 @@ or a wrapper that lost the control set, tends to break only one of them.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import warnings
-from contextlib import suppress
+from pathlib import Path
 
 import pytest
 
@@ -100,6 +102,80 @@ def test_a_table_missing_a_declared_column_is_refused_by_name(tmp_path):
 
 
 # --------------------------------------------------------------------------
+# `sea` stood in for at the subprocess boundary -- no binary needed
+# --------------------------------------------------------------------------
+#
+# The real-execution tests at the bottom show that SEA accepts what run_sea
+# sends. They skip wherever MEME is not installed -- the nightly mutation job
+# included -- and that left everything run_sea does after validating its
+# arguments unobserved there: 92 of its 132 mutants survived (issue #15).
+#
+# What is replaced here is the binary, not the subprocess module. Each argv
+# run_sea builds is recorded and pinned exactly, and the reply -- SEA 5.5.9's
+# own output -- comes back through the REAL subprocess.run, called with
+# run_sea's own keyword arguments. Capturing, decoding and `check` are the
+# stdlib's behaviour, not a model of it.
+
+_REAL_RUN = subprocess.run
+_REPLAY = (
+    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
+    "sys.exit(int(sys.argv[3]))"
+)
+
+# SEA 5.5.9's whole stderr, exit status 1, for `sea --text ... --m <a FASTA>`.
+REAL_SEA_STDERR_NOT_A_MOTIF_FILE = (
+    "# Checking alphabets in 1 motif files.\n"
+    "There were no convincing matches to any MEME Suite motif format.\n"
+    "FATAL: No alphabet found in motif file(s).\n\n"
+)
+
+
+class FakeSea:
+    """Records each command run_sea launches; replays a canned SEA reply."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp_path = tmp_path  # the only place this fake writes
+        self.bin_dir = tmp_path / "bin"
+        self.exe = str(self.bin_dir / "sea")
+        self.argvs: list[list[str]] = []
+        # The reply. Default: `sea --text` succeeding on the fixture corpus.
+        self.stdout = REAL_SEA_TSV
+        self.stderr = ""
+        self.returncode = 0
+        # What `sea --oc DIR` leaves as DIR/sea.tsv; None leaves nothing.
+        self.oc_table: str | None = None
+
+    def __call__(self, cmd, **kwargs):
+        self.argvs.append(list(cmd))
+        if self.oc_table is not None:
+            assert "--oc" in cmd, f"expected `sea --oc DIR ...`, got {cmd}"
+            oc_dir = Path(cmd[cmd.index("--oc") + 1])
+            assert oc_dir.is_relative_to(self.tmp_path), (
+                f"--oc {oc_dir} escapes the test"
+            )
+            (oc_dir / "sea.tsv").write_text(self.oc_table)
+        reply = [sys.executable, "-I", "-c", _REPLAY]
+        reply += [self.stdout, self.stderr, str(self.returncode)]
+        return _REAL_RUN(reply, **kwargs)
+
+
+@pytest.fixture
+def fake_sea(tmp_path, monkeypatch) -> FakeSea:
+    fake = FakeSea(tmp_path)
+    # find_tool resolves this for real: an executable regular file. Nothing
+    # runs it while the patch below binds; if the patch ever stops binding,
+    # this runs instead and the failure names the cause.
+    fake.bin_dir.mkdir()
+    exe = Path(fake.exe)
+    exe.write_text(
+        "#!/bin/sh\necho 'fake_sea: subprocess.run is not patched' >&2\nexit 97\n"
+    )
+    exe.chmod(0o755)
+    monkeypatch.setattr("memewrap.sea.subprocess.run", fake)
+    return fake
+
+
+# --------------------------------------------------------------------------
 # Argument validation -- no binary needed
 # --------------------------------------------------------------------------
 
@@ -110,36 +186,54 @@ def _tiny(tmp_path):
     return p, c
 
 
-def test_an_unknown_threshold_statistic_is_refused(tmp_path, motif_db):
+def test_an_unknown_threshold_statistic_is_refused(tmp_path, motif_db, fake_sea):
     p, c = _tiny(tmp_path)
+    out, kw = tmp_path / "o", {"control": c, "meme_bin": fake_sea.bin_dir}
     with pytest.raises(ValueError, match="threshold_on"):
-        run_sea(p, motif_db, tmp_path / "o", control=c, threshold_on="fdr")
-    # Positive control: each legal value gets past validation. Launching SEA
-    # (or not finding it) is the outcome checked for; a ValueError is NOT
-    # suppressed, so refusing a legal value fails here.
-    for legal in ("evalue", "qvalue", "pvalue"):
-        with suppress(SeaError, MemeToolNotFound):
-            run_sea(p, motif_db, tmp_path / "o", control=c, threshold_on=legal)
+        run_sea(p, motif_db, out, threshold_on="fdr", **kw)
+    assert fake_sea.argvs == [], "SEA was launched before the refusal"
+    # Positive control: each legal value launches SEA with its own flag after
+    # the threshold it qualifies -- none for the E-value, SEA's default.
+    base = [fake_sea.exe, "--text", "--p", str(p), "--n", str(c), "--m", str(motif_db)]
+    legal = {"evalue": [], "qvalue": ["--qvalue"], "pvalue": ["--pvalue"]}
+    for statistic, flag in legal.items():
+        run_sea(p, motif_db, out, thresh=0.5, threshold_on=statistic, **kw)
+        assert fake_sea.argvs[-1] == [*base, "--thresh", "0.5", *flag]
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("refused", "legal", "sent"),
     [
-        {"thresh": 0},
-        {"thresh": -1.0},
-        {"thresh": 1.5, "threshold_on": "qvalue"},
-        {"thresh": 1.5, "threshold_on": "pvalue"},
+        ({"thresh": 0}, {"thresh": 0.05}, ["--thresh", "0.05"]),
+        # An E-value threshold may exceed 1 ...
+        ({"thresh": -1.0}, {"thresh": 1.5}, ["--thresh", "1.5"]),
+        # ... a q- or p-value threshold may not, but may BE 1: SEA 5.5.9 accepts
+        # `--thresh 1 --qvalue` and exits 1 on `--thresh 1.0000001 --pvalue`.
+        (
+            {"thresh": 1.5, "threshold_on": "qvalue"},
+            {"thresh": 1, "threshold_on": "qvalue"},
+            ["--thresh", "1", "--qvalue"],
+        ),
+        (
+            {"thresh": 1.5, "threshold_on": "pvalue"},
+            {"thresh": 1, "threshold_on": "pvalue"},
+            ["--thresh", "1", "--pvalue"],
+        ),
     ],
+    ids=["zero", "negative", "qvalue-above-1", "pvalue-above-1"],
 )
 def test_an_out_of_range_threshold_is_refused_before_launching(
-    tmp_path, motif_db, kwargs
+    tmp_path, motif_db, fake_sea, refused, legal, sent
 ):
     p, c = _tiny(tmp_path)
+    out, kw = tmp_path / "o", {"control": c, "meme_bin": fake_sea.bin_dir}
     with pytest.raises(ValueError, match="thresh"):
-        run_sea(p, motif_db, tmp_path / "o", control=c, **kwargs)
-    # Positive control: 1.5 is a legal E-value threshold.
-    with suppress(SeaError, MemeToolNotFound):
-        run_sea(p, motif_db, tmp_path / "o", control=c, thresh=1.5)
+        run_sea(p, motif_db, out, **refused, **kw)
+    assert fake_sea.argvs == [], "SEA was launched before the refusal"
+    # Positive control: its legal counterpart is launched, threshold and all.
+    run_sea(p, motif_db, out, **legal, **kw)
+    base = [fake_sea.exe, "--text", "--p", str(p), "--n", str(c), "--m", str(motif_db)]
+    assert fake_sea.argvs == [[*base, *sent]]
 
 
 def test_each_missing_input_is_named(tmp_path, motif_db):
@@ -153,6 +247,162 @@ def test_each_missing_input_is_named(tmp_path, motif_db):
         run_sea(p, [motif_db, absent], tmp_path / "o", control=c)
     with pytest.raises(ValueError, match="no motif files"):
         run_sea(p, [], tmp_path / "o", control=c)
+
+
+# --------------------------------------------------------------------------
+# The command line, the table and the exit status -- no binary needed
+# --------------------------------------------------------------------------
+
+
+def test_by_default_sea_runs_in_text_mode_and_its_stdout_is_the_table(
+    tmp_path, motif_db, fake_sea
+):
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+
+    tsv = run_sea(p, motif_db, out, control=c, meme_bin=fake_sea.bin_dir)
+
+    assert fake_sea.argvs == [
+        [fake_sea.exe, "--text", "--p", str(p), "--n", str(c), "--m", str(motif_db)]
+    ]
+    assert tsv == out / "sea.tsv"
+    assert tsv.read_text() == REAL_SEA_TSV  # byte for byte, provenance block included
+    df = read_sea(tsv)
+    assert list(df["ID"]) == ["PLANTED1", "DECOY1"]
+    exact = {"rel": 1e-12, "abs": 0}
+    assert list(df["PVALUE"]) == pytest.approx([1.08e-76, 0.989], **exact)
+    assert list(df["EVALUE"]) == pytest.approx([2.16e-76, 1.98], **exact)
+    assert list(df["QVALUE"]) == pytest.approx([2.16e-76, 0.989], **exact)
+
+
+# Every option run_sea has, each at a value SEA 5.5.9 accepts. The mocked test
+# below pins the command line they make; the real-execution test sends them.
+EVERY_OPTION = {
+    "thresh": 0.05,
+    "threshold_on": "qvalue",
+    "order": 1,
+    "seed": 7,
+    "extra": ["--noseqs", "--verbosity", "1"],
+}
+
+
+def test_every_option_reaches_the_command_line(
+    tmp_path, motif_db, enrichment_db, fake_sea
+):
+    p, _ = _tiny(tmp_path)
+    out = tmp_path / "two" / "levels" / "down"  # parents created too
+    # `sea --oc` prints nothing on stdout and writes the table into the directory.
+    fake_sea.stdout, fake_sea.oc_table = "", REAL_SEA_TSV
+
+    tsv = run_sea(
+        p,
+        [motif_db, enrichment_db],
+        out,
+        text=False,
+        meme_bin=fake_sea.bin_dir,
+        **EVERY_OPTION,
+    )
+
+    # No control: no `--n` at all, so SEA shuffles the primary under --seed.
+    assert fake_sea.argvs == [
+        [
+            fake_sea.exe,
+            *("--oc", str(out), "--p", str(p)),
+            *("--m", str(motif_db), "--m", str(enrichment_db)),
+            *("--thresh", "0.05", "--qvalue", "--order", "1", "--seed", "7"),
+            *("--noseqs", "--verbosity", "1"),
+        ]
+    ]
+    assert tsv == out / "sea.tsv"
+    assert tsv.read_text() == REAL_SEA_TSV, "SEA's own table was overwritten"
+
+
+def test_a_nonzero_exit_is_sea_error_carrying_seas_complaint_and_no_table(
+    tmp_path, motif_db, fake_sea
+):
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+    good = run_sea(p, motif_db, out, control=c, meme_bin=fake_sea.bin_dir)
+    assert good.read_text() == REAL_SEA_TSV  # positive control, and a stale table
+
+    fake_sea.stdout, fake_sea.returncode = "", 1
+    fake_sea.stderr = REAL_SEA_STDERR_NOT_A_MOTIF_FILE
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, control=c, meme_bin=fake_sea.bin_dir)
+
+    assert str(e.value) == (
+        "sea exited 1\n"
+        f"  command: {fake_sea.exe} --text --p {p} --n {c} --m {motif_db}\n"
+        "  stderr: # Checking alphabets in 1 motif files.\n"
+        "There were no convincing matches to any MEME Suite motif format.\n"
+        "FATAL: No alphabet found in motif file(s)."
+    )
+    assert not good.exists(), "the first run's table outlived the failed second run"
+
+
+@pytest.mark.parametrize("text", [True, False])
+def test_a_zero_exit_without_a_table_is_sea_error_not_a_result(
+    tmp_path, motif_db, fake_sea, text
+):
+    """`--version` anywhere on the line makes SEA 5.5.9 print `5.5.9` and exit
+    0, having written no table in either mode."""
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+    if not text:
+        fake_sea.stdout, fake_sea.oc_table = "", REAL_SEA_TSV
+    good = run_sea(p, motif_db, out, control=c, text=text, meme_bin=fake_sea.bin_dir)
+    assert good.read_text() == REAL_SEA_TSV  # positive control, and a stale table
+
+    fake_sea.stdout, fake_sea.oc_table = "5.5.9\n", None
+    with pytest.raises(SeaError) as e:
+        run_sea(
+            p,
+            motif_db,
+            out,
+            control=c,
+            text=text,
+            extra=["--version"],
+            meme_bin=fake_sea.bin_dir,
+        )
+
+    mode = "--text" if text else f"--oc {out}"
+    assert str(e.value) == (
+        f"sea exited 0 but produced no results table at {out / 'sea.tsv'}\n"
+        f"  command: {fake_sea.exe} {mode} --p {p} --n {c} --m {motif_db} --version\n"
+        "  stderr: "
+    )
+
+
+@pytest.mark.parametrize("returncode", [1, 0])
+def test_only_the_last_2000_characters_of_stderr_are_carried(
+    tmp_path, motif_db, fake_sea, returncode
+):
+    """SEA's FATAL line comes last, after any amount of progress output. Both
+    raise sites (non-zero exit; zero exit with no table) keep the end of it."""
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+    assert run_sea(p, motif_db, out, control=c, meme_bin=fake_sea.bin_dir) == (
+        out / "sea.tsv"
+    )  # positive control
+
+    fatal = "FATAL: No alphabet found in motif file(s)."
+    kept = "#" * (2000 - len(fatal) - 1) + "\n" + fatal
+    assert len(kept) == 2000
+    fake_sea.stdout, fake_sea.returncode = "", returncode
+    fake_sea.stderr = "# further than 2000 characters from the end\n" * 50 + kept + "\n"
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, control=c, meme_bin=fake_sea.bin_dir)
+
+    first = (
+        "sea exited 1"
+        if returncode
+        else f"sea exited 0 but produced no results table at {out / 'sea.tsv'}"
+    )
+    assert str(e.value) == (
+        f"{first}\n"
+        f"  command: {fake_sea.exe} --text --p {p} --n {c} --m {motif_db}\n"
+        f"  stderr: {kept}"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -264,6 +514,17 @@ def test_the_threshold_and_its_statistic_reach_sea(
     assert ids("as_evalue", thresh=1.0) == ["PLANTED1"]
     assert ids("as_pvalue", thresh=1.0, threshold_on="pvalue") == ["DECOY1", "PLANTED1"]
     assert ids("none_pass", thresh=1e-300) == []
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_sea_accepts_every_option_run_sea_sends(tmp_path, primary_fasta, enrichment_db):
+    """The command line pinned by the mocked test, sent to SEA. SEA exits 1 on a
+    flag it does not know, so a misspelt `--order` -- which no other test here
+    sends to the real binary -- fails here instead of being pinned as correct."""
+    tsv = run_sea(primary_fasta, enrichment_db, tmp_path / "every", **EVERY_OPTION)
+    # q <= 0.05 reports the planted motif and omits the decoy (q ~ 0.99).
+    assert list(read_sea(tsv)["ID"]) == ["PLANTED1"]
 
 
 @requires_enrichment
