@@ -197,9 +197,10 @@ def run_sea(
             f"  command: {' '.join(cmd)}\n"
             f"  stderr: {proc.stderr.strip()[-2000:]}"
         )
-    if text:
-        # Written only after a zero exit, so a failed run cannot leave behind a
-        # table that reads as "nothing enriched".
+    if text and proc.stdout.startswith("RANK\t"):
+        # Written only after a zero exit AND only when it is a table: stdout
+        # that is not one raises below and must not be left as sea.tsv, where
+        # it could still parse as a result (a header behind a blank line does).
         tsv.write_text(proc.stdout)
     if not tsv.is_file() or not tsv.read_text().startswith("RANK\t"):
         raise SeaError(
