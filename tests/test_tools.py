@@ -28,6 +28,43 @@ def _make_exe(path, body="#!/bin/sh\nexit 0\n"):
     return path
 
 
+class _FakeWhich:
+    """Stands in for `shutil.which`, the PATH lookup inside `find_tool`.
+
+    Answers from `on_path` (name -> path string, the type the real lookup
+    returns) and records each name asked for. It takes exactly one argument: a
+    call that added `mode=` or `path=` would change what the real lookup
+    accepts, so it raises TypeError here rather than being ignored.
+    """
+
+    def __init__(self) -> None:
+        self.on_path: dict[str, str] = {}
+        self.calls: list[str] = []
+
+    def __call__(self, cmd: str) -> str | None:
+        self.calls.append(cmd)
+        return self.on_path.get(cmd)
+
+
+@pytest.fixture
+def fake_which(monkeypatch, tmp_path_factory):
+    """PATH as `find_tool` sees it, whatever this host has installed.
+
+    MEME_BIN is cleared and the real PATH points at an empty directory. If this
+    patch ever stops binding (`from shutil import which` in tools.py, say), the
+    real lookup searches that empty PATH instead, so the host's MEME install
+    cannot satisfy it: the tests fail where they read `calls` or need a tool
+    `on_path`, rather than pass. `test_PATH_is_the_fallback` checks the belief
+    encoded here against the real lookup: it answers with the full path of the
+    executable it found.
+    """
+    fake = _FakeWhich()
+    monkeypatch.setattr("memewrap.tools.shutil.which", fake)
+    monkeypatch.setenv("PATH", str(tmp_path_factory.mktemp("empty_PATH")))
+    monkeypatch.delenv("MEME_BIN", raising=False)
+    return fake
+
+
 def test_an_explicit_directory_is_searched_first(tmp_path):
     exe = _make_exe(tmp_path / "streme")
     assert find_tool("streme", meme_bin=tmp_path) == exe
@@ -53,10 +90,12 @@ def test_an_explicit_argument_beats_the_environment(tmp_path, monkeypatch):
 
 
 def test_PATH_is_the_fallback(tmp_path, monkeypatch):
-    _make_exe(tmp_path / "streme")
+    """The real lookup on a real PATH, not `fake_which`: it answers with the
+    full path of the executable it found, which find_tool returns as a Path."""
+    exe = _make_exe(tmp_path / "streme")
     monkeypatch.delenv("MEME_BIN", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert find_tool("streme").name == "streme"
+    assert find_tool("streme") == exe
 
 
 def test_a_DIRECTORY_named_like_the_tool_is_not_accepted(tmp_path, monkeypatch):
@@ -72,6 +111,10 @@ def test_a_DIRECTORY_named_like_the_tool_is_not_accepted(tmp_path, monkeypatch):
     assert os.path.exists(tmp_path / "streme"), "precondition: the source check passes"
     with pytest.raises(MemeToolNotFound):
         find_tool("streme", meme_bin=tmp_path)
+    # Positive control: an executable FILE at that same path is accepted.
+    (tmp_path / "streme").rmdir()
+    exe = _make_exe(tmp_path / "streme")
+    assert find_tool("streme", meme_bin=tmp_path) == exe
 
 
 def test_a_NON_EXECUTABLE_file_is_not_accepted(tmp_path, monkeypatch):
@@ -84,17 +127,42 @@ def test_a_NON_EXECUTABLE_file_is_not_accepted(tmp_path, monkeypatch):
     assert os.path.exists(p), "precondition: the source check passes"
     with pytest.raises(MemeToolNotFound):
         find_tool("streme", meme_bin=tmp_path)
+    # Positive control: the same file, with only the execute bit added, is accepted.
+    p.chmod(0o755)
+    assert find_tool("streme", meme_bin=tmp_path) == p
 
 
-def test_the_error_names_where_it_looked(tmp_path, monkeypatch):
-    """A 'not found' with no search path sends the reader to the wrong machine."""
-    monkeypatch.delenv("MEME_BIN", raising=False)
-    monkeypatch.setenv("PATH", "/nonexistent-for-this-test")
+def test_the_error_names_where_it_looked(tmp_path, fake_which):
+    """A 'not found' with no search path sends the reader to the wrong machine.
+
+    The whole message is pinned, in both search shapes. Substring checks let
+    two mutants live (#15): `"PATH" in msg` also holds for "XXPATHXX", and
+    garbling the ", " between the places searched leaves both needles intact.
+    """
+    meme_dir = tmp_path / "meme"
+    path_dir = tmp_path / "on_path"
+    meme_dir.mkdir()
+    path_dir.mkdir()
+    fix = (
+        "Point at the install with the MEME_BIN environment variable or the "
+        "meme_bin= argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
+    )
     with pytest.raises(MemeToolNotFound) as e:
-        find_tool("streme", meme_bin=tmp_path)
-    assert str(tmp_path) in str(e.value)
-    assert "PATH" in str(e.value)
-    assert "MEME_BIN" in str(e.value), "the error should say how to fix it"
+        find_tool("streme", meme_bin=meme_dir)
+    assert str(e.value) == (
+        f"MEME-suite tool 'streme' not found (searched: {meme_dir}, PATH). {fix}"
+    )
+    with pytest.raises(MemeToolNotFound) as e:
+        find_tool("streme")
+    assert str(e.value) == f"MEME-suite tool 'streme' not found (searched: PATH). {fix}"
+    assert fake_which.calls == ["streme", "streme"], "each search really ended on PATH"
+
+    # Positive control: the same two calls succeed once the tool is where each looks.
+    in_dir = _make_exe(meme_dir / "streme")
+    assert find_tool("streme", meme_bin=meme_dir) == in_dir
+    on_path = _make_exe(path_dir / "streme")
+    fake_which.on_path["streme"] = str(on_path)
+    assert find_tool("streme") == on_path
 
 
 def test_verify_tools_reports_None_rather_than_raising(tmp_path, monkeypatch):
@@ -106,16 +174,43 @@ def test_verify_tools_reports_None_rather_than_raising(tmp_path, monkeypatch):
     assert got["streme"] is None and got["tomtom"] is None
 
 
-def test_require_tools_names_EVERY_missing_tool(tmp_path, monkeypatch):
-    """Reporting one at a time means one conda install per re-run."""
-    _make_exe(tmp_path / "fimo")
-    monkeypatch.delenv("MEME_BIN", raising=False)
-    monkeypatch.setenv("PATH", "/nonexistent-for-this-test")
+def test_require_tools_names_EVERY_missing_tool(tmp_path, monkeypatch, fake_which):
+    """Reporting one at a time means one conda install per re-run.
+
+    The message also says where it looked, as find_tool searched: the
+    directory then PATH, or PATH alone. Nothing asserted that part, and 9
+    mutants of it lived (#15). The directory named must be the one searched --
+    meme_bin=, not a stale MEME_BIN that was never looked in.
+    """
+    bin_dir = tmp_path / "bin"
+    stale = tmp_path / "stale"
+    bin_dir.mkdir()
+    stale.mkdir()
+    fimo = _make_exe(bin_dir / "fimo")
+    monkeypatch.setenv("MEME_BIN", str(stale))
     with pytest.raises(MemeToolNotFound) as e:
-        require_tools(("streme", "fimo", "tomtom"), meme_bin=tmp_path)
-    msg = str(e.value)
-    assert "streme" in msg and "tomtom" in msg
-    assert "'fimo'" not in msg, "fimo was present; it should not be listed missing"
+        require_tools(("streme", "fimo", "tomtom"), meme_bin=bin_dir)
+    assert str(e.value) == (
+        f"missing MEME-suite tools: ['streme', 'tomtom'] (searched {bin_dir} then PATH)"
+    )
+
+    # No directory configured: PATH alone, and the tool PATH has is not missing.
+    monkeypatch.delenv("MEME_BIN")
+    fake_which.on_path["fimo"] = str(fimo)
+    with pytest.raises(MemeToolNotFound) as e:
+        require_tools(("streme", "fimo", "tomtom"))
+    assert (
+        str(e.value) == "missing MEME-suite tools: ['streme', 'tomtom'] (searched PATH)"
+    )
+
+    # Positive control: with the missing two in place, the same call returns every path.
+    streme = _make_exe(bin_dir / "streme")
+    tomtom = _make_exe(bin_dir / "tomtom")
+    assert require_tools(("streme", "fimo", "tomtom"), meme_bin=bin_dir) == {
+        "streme": streme,
+        "fimo": fimo,
+        "tomtom": tomtom,
+    }
 
 
 def test_require_tools_returns_the_paths_when_all_present(tmp_path):
