@@ -2,6 +2,17 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemVer.
 
+## [Unreleased]
+
+### Fixed
+
+- **`run_sea` no longer leaves a `sea.tsv` behind when it raises.** In text mode, when
+  SEA exited 0 without printing a table (`--version` in `extra` does this), `run_sea`
+  raised `SeaError` but had already written SEA's stdout to `<outdir>/sea.tsv`, at the
+  path the error says holds no table. Stdout is now written only once it is a table.
+  The exception and its message are unchanged; SEA's stdout from such a run is no
+  longer kept. `text=False` is unchanged: there SEA writes the file itself.
+
 ## [0.3.0] - 2026-09-18
 
 ### Added
