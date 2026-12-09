@@ -1,3 +1,4 @@
 # Lessons
 
 - 2026-09-24: package code called at conftest import time (a `skipif(verify_tools())` gate) turned mutmut's forced-fail probe into a conftest ImportError, pytest exit 4, and aborted every nightly mutation run since 09-18 with 0 mutants checked. Gates that run package code are fixtures. Caught by: the nightly mutation gate's 0-checked/aborted check.
+- 2026-12-09: run_sea was observed past argument validation only by real-SEA tests, which skip wherever MEME is absent -- the nightly mutation job included -- so 92 of its 132 mutants survived. A wrapper also gets binary-free tests that replace the binary at the subprocess boundary, pin the exact argv and replay the binary's real output; a real-binary test then shows the binary accepts that argv. Caught by: the nightly mutation job's survivor issue (#15); not hook-shaped, the mutation job is the check.
