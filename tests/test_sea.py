@@ -276,7 +276,8 @@ def test_by_default_sea_runs_in_text_mode_and_its_stdout_is_the_table(
 
 
 # Every option run_sea has, each at a value SEA 5.5.9 accepts. The mocked test
-# below pins the command line they make; the real-execution test sends them.
+# below pins the command line they make; the real-execution test sends them to
+# SEA and pins what it sent.
 EVERY_OPTION = {
     "thresh": 0.05,
     "threshold_on": "qvalue",
@@ -521,13 +522,39 @@ def test_the_threshold_and_its_statistic_reach_sea(
 
 @requires_enrichment
 @pytest.mark.meme
-def test_sea_accepts_every_option_run_sea_sends(tmp_path, primary_fasta, enrichment_db):
-    """The command line pinned by the mocked test, sent to SEA. SEA exits 1 on a
-    flag it does not know, so a misspelt `--order` -- which no other test here
-    sends to the real binary -- fails here instead of being pinned as correct."""
-    tsv = run_sea(primary_fasta, enrichment_db, tmp_path / "every", **EVERY_OPTION)
-    # q <= 0.05 reports the planted motif and omits the decoy (q ~ 0.99).
-    assert list(read_sea(tsv)["ID"]) == ["PLANTED1"]
+def test_sea_accepts_every_option_run_sea_sends(
+    tmp_path, monkeypatch, primary_fasta, motif_db, enrichment_db
+):
+    """The options and motif files test_every_option_reaches_the_command_line
+    pins, sent to SEA -- with `--text` where that test has `--oc`, because the
+    bioconda build fails `--oc` (module docstring); `--oc` reaches the binary in
+    test_oc_mode_agrees_with_text_mode_or_fails_out_loud. SEA exits 1 on a flag
+    it does not know, so a misspelt `--order` -- which no other test here sends
+    to the real binary -- fails here instead of being pinned as correct."""
+    sent = []
+
+    def run_and_record(cmd, **kwargs):
+        sent.append(cmd[1:])  # all but the executable's path
+        return _REAL_RUN(cmd, **kwargs)
+
+    monkeypatch.setattr("memewrap.sea.subprocess.run", run_and_record)
+    tsv = run_sea(
+        primary_fasta, [motif_db, enrichment_db], tmp_path / "every", **EVERY_OPTION
+    )
+
+    assert sent == [
+        [
+            *("--text", "--p", str(primary_fasta)),
+            *("--m", str(motif_db), "--m", str(enrichment_db)),
+            *("--thresh", "0.05", "--qvalue", "--order", "1", "--seed", "7"),
+            *("--noseqs", "--verbosity", "1"),
+        ]
+    ]
+    df = read_sea(tsv)
+    # Each file's PLANTED1 is reported, so SEA read both; q <= 0.05 omits the
+    # decoy (q ~ 0.99).
+    assert sorted(df["DB"]) == sorted([str(motif_db), str(enrichment_db)])
+    assert list(df["ID"]) == ["PLANTED1", "PLANTED1"]
 
 
 @requires_enrichment
