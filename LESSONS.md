@@ -1,3 +1,4 @@
 # Lessons
 
 - 2026-09-24: package code called at conftest import time (a `skipif(verify_tools())` gate) turned mutmut's forced-fail probe into a conftest ImportError, pytest exit 4, and aborted every nightly mutation run since 09-18 with 0 mutants checked. Gates that run package code are fixtures. Caught by: the nightly mutation gate's 0-checked/aborted check.
+- 2026-12-09: run_ame was tested only against the real AME binary, so wherever MEME is absent (the nightly mutation job included) no test reached past find_tool and 91 of its 113 mutants survived (#15). A wrapper's own decisions -- the argv, where the output lands, each error -- get tests with subprocess.run mocked, kept beside the real-execution tests that check the mock's beliefs. Caught by: nightly mutation; run_ame now 111/113 killed, 2 equivalent.
