@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from memewrap import verify_meme_db
+from memewrap import MotifDb, verify_meme_db
 
 VALID = (
     "MEME version 4\n\nALPHABET= ACGT\n\nstrands: + -\n\n"
@@ -27,16 +27,56 @@ def test_a_valid_database_is_counted(tmp_path):
     p = tmp_path / "db.meme"
     p.write_text(VALID)
     db = verify_meme_db(p)
-    assert db.ok and db.exists
-    assert db.n_motifs == 2
-    assert db.meme_version == "4"
+    # The whole record, `path` included: a check of the counts alone passed a
+    # result whose path had been dropped to None.
+    assert db == MotifDb(path=p, n_motifs=2, meme_version="4", exists=True)
+    assert db.ok is True
 
 
 def test_a_missing_file_is_not_ok(tmp_path):
-    db = verify_meme_db(tmp_path / "absent.meme")
-    assert not db.exists and not db.ok and db.n_motifs == 0
-    with pytest.raises(FileNotFoundError):
+    p = tmp_path / "absent.meme"
+    db = verify_meme_db(p)
+    assert db == MotifDb(path=p, n_motifs=0, meme_version=None, exists=False)
+    # `is`, because `not db.exists` holds for None as well as for False.
+    assert db.exists is False and db.ok is False
+    with pytest.raises(FileNotFoundError) as e:
         db.require()
+    assert str(e.value) == f"motif database does not exist: {p}"
+    # Positive control: the same path, once the file is there.
+    p.write_text(VALID)
+    db = verify_meme_db(p)
+    assert db == MotifDb(path=p, n_motifs=2, meme_version="4", exists=True)
+    assert db.require() is db
+
+
+def test_bytes_that_do_not_decode_are_replaced_not_raised(tmp_path):
+    """`verify_meme_db` promises not to raise, and a database is not always UTF-8.
+
+    Two alt names here carry bytes that a strict read rejects: `café` saved as
+    Latin-1 (0xE9), and 0x90, which cp1252 leaves undefined as well, so the
+    precondition holds under a UTF-8 or a Windows-1252 locale (under Latin-1,
+    which decodes every byte, it fails: there is nothing to replace). With
+    `errors="replace"` each byte that fails becomes U+FFFD, inside an alt name
+    that neither the header pattern nor the MOTIF pattern reads, so the record
+    is exactly the clean file's. Outside `-X dev`, Python looks the handler up,
+    by exact name, only when a byte fails to decode, so a clean file cannot
+    tell `"replace"` from `None`, `"REPLACE"` or a typo.
+    """
+    clean = tmp_path / "clean.meme"
+    clean.write_text(VALID)
+    dirty = tmp_path / "latin1.meme"
+    dirty.write_bytes(
+        VALID.replace("first", "caf\xe9").replace("second", "x\x90y").encode("latin-1")
+    )
+    with pytest.raises(UnicodeDecodeError):  # precondition: a strict read fails
+        dirty.read_text()
+
+    assert verify_meme_db(clean) == MotifDb(
+        path=clean, n_motifs=2, meme_version="4", exists=True
+    )
+    assert verify_meme_db(dirty) == MotifDb(
+        path=dirty, n_motifs=2, meme_version="4", exists=True
+    )
 
 
 def test_an_HTML_error_page_is_rejected(tmp_path):
