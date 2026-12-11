@@ -49,7 +49,10 @@ jobs:
           if [ -x scripts/guardrails-setup.sh ]; then bash scripts/guardrails-setup.sh; fi
           uv sync --all-extras --dev
           if [ -f requirements-dev.txt ]; then uv pip install -r requirements-dev.txt; fi
-          uv pip install "mutmut==3.7.0" pytest
+          # 3.8.1 is the first mutmut whose stats hook reads pytest's public
+          # Item.nodeid. 3.7.0 read the private Item._nodeid, which pytest 9.2.0
+          # removed: every run from 2026-10-28 aborted with 0 mutants checked.
+          uv pip install "mutmut==3.8.1" pytest
       - name: Baseline suite is green (a red baseline makes every mutant "killed")
         if: steps.optout.outputs.skip != '1'
         run: uv run --with pytest pytest -q -x -p no:cacheprovider

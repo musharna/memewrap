@@ -141,3 +141,22 @@ jobs:
             echo "::error::wheel leaked the tests directory"; exit 1
           fi
           echo "wheel carries no tests, as intended"
+
+  mutation-smoke:
+    # The nightly mutation job only runs at night, so when it broke (pytest
+    # 9.2.0 vs mutmut 3.7.0, 2026-10-28) it went red where no PR looks, and
+    # stayed red for six weeks. This job runs the nightly's own mutmut pin, on
+    # the same runner image and the same floating pytest, against one small
+    # module, on every PR. No MEME install, as in the nightly: the MEME-marked
+    # tests skip in both.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+      - name: The nightly's mutmut checks and kills mutants of memewrap.tools
+        run: bash scripts/mutation-smoke.sh memewrap.tools
