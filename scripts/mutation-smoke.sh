@@ -21,6 +21,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The nightly's first step: a repo whose suite cannot run under mutmut says why
+# in this file, and the nightly skips mutation and prints the reason. This
+# follows the same switch, the same visible way; otherwise an opted-out repo
+# would be failed on every PR by a check it had turned off.
+optout=.github/mutation-opt-out.md
+if [ -f "$optout" ]; then
+	echo "::notice::mutation opted out: $(head -1 "$optout")"
+	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+		{
+			echo "## Mutation smoke skipped: mutation testing opted out"
+			cat "$optout"
+		} >>"$GITHUB_STEP_SUMMARY"
+	fi
+	exit 0
+fi
+
 module=${1:-memewrap.tools}
 nightly=.github/workflows/nightly-guardrails.yml
 

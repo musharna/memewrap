@@ -158,5 +158,28 @@ jobs:
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           enable-cache: true
+      - name: The nightly's opt-out file makes the smoke skip mutmut and say why
+        # Planted in a scratch copy: the smoke must print the reason and stop
+        # before installing anything. The step after this one is the positive
+        # control: without the file, mutmut runs and must kill mutants.
+        # Unexpected output is printed with "::" broken up, so the stray
+        # ::notice:: of a failing run cannot become an annotation on the PR.
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp -a . "$tmp/memewrap"
+          rm -rf "$tmp/memewrap/.venv" "$tmp/memewrap/mutants"
+          reason="planted by tests.yml: the smoke must honour the opt-out"
+          echo "$reason" > "$tmp/memewrap/.github/mutation-opt-out.md"
+          rc=0
+          out=$(GITHUB_STEP_SUMMARY="$tmp/summary.md" bash "$tmp/memewrap/scripts/mutation-smoke.sh" 2>&1) || rc=$?
+          if [ "$rc" != 0 ] || [ "$out" != "::notice::mutation opted out: $reason" ]; then
+            printf 'expected exit 0 and only the opt-out notice; got exit %s:\n%s\n' "$rc" "${out//::/: :}"; exit 1
+          fi
+          grep -qxF "$reason" "$tmp/summary.md"
+          if [ -e "$tmp/memewrap/.venv" ] || [ -e "$tmp/memewrap/mutants" ]; then
+            echo "the opted-out smoke still installed or ran mutmut"; exit 1
+          fi
+          echo "opt-out honoured: reason printed and summarised, nothing installed, no mutants/"
       - name: The nightly's mutmut checks and kills mutants of memewrap.tools
         run: bash scripts/mutation-smoke.sh memewrap.tools
