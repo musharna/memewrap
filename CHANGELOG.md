@@ -13,6 +13,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   therefore returned an empty file, and `build_feature_matrix` raised pandas'
   `EmptyDataError` on it. It now returns the all-zero `(n_genes, n_motifs)` matrix its
   docstring promised. Seen on bioconda MEME 5.5.9. The returned files are unchanged.
+- **A FIMO run that raises no longer leaves a table where its results would be.**
+  `run_fimo(text=True)` opened `out_tsv` before starting FIMO, so a failed run left
+  FIMO's partial stdout there (an empty file for a fatal error, which now reads as "no
+  hits"). `run_fimo` in `--oc` mode and `run_fimo_parallel` left an earlier run's table
+  at `out_tsv` / `<outdir>/fimo.tsv` when a rerun failed. Both functions now remove an
+  earlier table before FIMO starts, and `--text` output is streamed to
+  `.<name>.part` beside `out_tsv` and renamed into place only after a zero exit. The
+  exceptions and their messages are unchanged; a failed run's partial stdout is no
+  longer kept, and an earlier table at the output path is removed even if the new run
+  fails.
 
 - **`run_sea` no longer leaves a `sea.tsv` behind when it raises.** In text mode, when
   SEA exited 0 without printing a table (`--version` in `extra` does this), `run_sea`

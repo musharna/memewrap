@@ -152,6 +152,10 @@ def run_fimo(
     outputs -- and NO q-values (see `NO_QVALUES_IN_TEXT_MODE`). Until 0.2.0 this
     was the only mode, and its empty q-value column was indistinguishable from
     data.
+
+    A run that raises leaves nothing at `out_tsv`: a table from an earlier run
+    there is removed before FIMO starts, and the new one is written only after
+    FIMO exits 0.
     """
     fasta, motifs, out_tsv = Path(fasta), Path(motifs), Path(out_tsv)
     if not fasta.is_file():
@@ -160,14 +164,23 @@ def run_fimo(
         raise FileNotFoundError(f"motif file does not exist: {motifs}")
     out_tsv.parent.mkdir(parents=True, exist_ok=True)
     fimo_exe = str(find_tool("fimo", meme_bin))
+    # out_tsv is where the caller reads hits. An earlier run's table left there,
+    # or a failed run's partial stdout, reads as this run's result -- an empty
+    # file as "no hits" (FIMO's real no-hit table is empty too).
+    out_tsv.unlink(missing_ok=True)
 
     if text:
         cmd = [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(fasta)]
-        with open(out_tsv, "w") as fh:
+        # Streamed beside out_tsv and renamed into place only after a zero exit.
+        part = out_tsv.with_name(f".{out_tsv.name}.part")
+        with open(part, "w") as fh:
             proc = subprocess.run(
                 cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
             )
+        if proc.returncode != 0:
+            part.unlink()
         _raise_if_failed(proc, cmd)
+        part.replace(out_tsv)
         return out_tsv
 
     workdir = out_tsv.parent / f".{out_tsv.stem}_fimo_oc"
@@ -252,10 +265,15 @@ def run_fimo_parallel(
     The merged file carries FIMO's `q-value` column with every cell empty -- see
     `NO_QVALUES_IN_TEXT_MODE`. A warning is raised on every call, not only noted
     here, because an empty column parses as NaN and looks like data.
+
+    A scan that raises leaves no `fimo.tsv` in `outdir`, not even an earlier
+    run's.
     """
     warnings.warn(NO_QVALUES_IN_TEXT_MODE, UserWarning, stacklevel=2)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
+    merged = outdir / "fimo.tsv"
+    merged.unlink(missing_ok=True)  # an earlier run's table is not this run's
     chunks = split_fasta(fasta, outdir, n_chunks)
 
     fimo_exe = str(find_tool("fimo", meme_bin))
@@ -291,7 +309,7 @@ def run_fimo_parallel(
     if failures:
         raise FimoError("FIMO chunk(s) failed:\n  " + "\n  ".join(failures))
 
-    return merge_fimo_tsvs(outs, outdir / "fimo.tsv")
+    return merge_fimo_tsvs(outs, merged)
 
 
 def build_feature_matrix(

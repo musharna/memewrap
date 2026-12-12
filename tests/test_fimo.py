@@ -10,6 +10,7 @@ wrong output, one because the deliberately-broken control started passing.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -563,6 +564,36 @@ def test_a_failed_run_raises_FimoError_with_the_command_and_stderr(
     assert str(e.value).splitlines()[-1] == "  stderr: Segmentation fault"
 
 
+@pytest.mark.parametrize("text", [False, True], ids=["oc", "text"])
+def test_a_failed_run_leaves_no_table_at_out_tsv(tmp_path, fake_fimo, text):
+    """out_tsv is where the caller reads hits, so a run that raises leaves
+    nothing there: not the earlier run's table, and not the failing run's
+    partial stdout -- an empty or truncated file reads as a scan with fewer
+    hits. Between two good runs, so each side is the positive control."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    good = REAL_FIMO_TEXT if text else REAL_FIMO_OC_ROWS
+
+    assert run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent) == out
+    assert out.read_text() == good
+
+    # FIMO streams some rows, then dies.
+    fake_fimo.oc_table = None
+    fake_fimo.stdout = REAL_FIMO_TEXT.splitlines(keepends=True)[0]
+    fake_fimo.stderr = "Segmentation fault\n"
+    fake_fimo.returncode = 139
+    with pytest.raises(FimoError, match=r"^fimo exited 139\n"):
+        run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+    assert sorted(n for n in os.listdir(tmp_path) if "hits.tsv" in n) == []
+
+    fake_fimo.oc_table = REAL_FIMO_OC_TSV
+    fake_fimo.stdout = REAL_FIMO_TEXT
+    fake_fimo.returncode = 0
+    assert run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent) == out
+    assert out.read_text() == good
+    assert sorted(n for n in os.listdir(tmp_path) if "hits.tsv" in n) == ["hits.tsv"]
+
+
 def test_an_oc_run_that_exits_0_without_a_table_is_an_error(tmp_path, fake_fimo):
     fa, db = _scan_inputs(tmp_path)
     out = tmp_path / "hits.tsv"
@@ -764,6 +795,25 @@ def test_every_failed_chunk_is_reported_with_the_end_of_its_stderr(
     assert merged.read_text() == REAL_FIMO_HEADER + "".join(map(_hit_row, range(4)))
 
 
+def test_a_failed_parallel_scan_leaves_no_merged_table(tmp_path, fake_popen):
+    """A rerun into the same outdir that fails must not leave the earlier
+    run's fimo.tsv where this run's would be. The first run is the positive
+    control."""
+    fa, db = _corpus(tmp_path, 2, carriers={0, 1})
+    out = tmp_path / "scan"
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert merged.read_text() == REAL_FIMO_HEADER + _hit_row(0) + _hit_row(1)
+
+    fake_popen.fail = {"chunk_1.fa": (REAL_FIMO_FAIL_STDERR, 1)}
+    with (
+        pytest.warns(UserWarning, match="q-value"),
+        pytest.raises(FimoError, match=r"^FIMO chunk\(s\) failed:\n  fimo_1\.txt "),
+    ):
+        run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert not (out / "fimo.tsv").exists()
+
+
 def test_meme_bin_decides_which_fimo_the_chunks_run(tmp_path, fake_popen):
     fa, db = _corpus(tmp_path, 2, carriers={0})
     with (
@@ -845,6 +895,13 @@ def test_fimo_receives_the_command_line_the_mocked_tests_pin(
     cmd = " ".join(argvs[-1])
     stderr = REAL_FIMO_FAIL_STDERR.strip()
     assert str(e.value) == f"fimo exited 1\n  command: {cmd}\n  stderr: {stderr}"
+
+    # And a real failure leaves no table, in either mode, even over a good one.
+    for good in (oc, text):
+        with pytest.raises(FimoError, match=r"^fimo exited 1\n"):
+            run_fimo(fa, fa, good, thresh="1e-3", text=good is text)
+        assert not good.exists()
+    assert sorted(n for n in os.listdir(tmp_path) if n.endswith(".part")) == []
 
 
 @requires_meme
