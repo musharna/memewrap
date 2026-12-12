@@ -302,7 +302,8 @@ def build_feature_matrix(
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
     label vectors stay aligned. A gene or motif absent from the scan is an
     all-zero row/column rather than a missing one -- dropping it would silently
-    shift every downstream index.
+    shift every downstream index. A scan with no hits at all is an empty file
+    (FIMO writes no header then) and gives the all-zero matrix.
 
     Note that 0 means "no hit at the scan threshold", not "score zero". FIMO
     scores can legitimately be negative, so a real weak hit is DISTINGUISHABLE
@@ -316,7 +317,15 @@ def build_feature_matrix(
     mdx = {m: j for j, m in enumerate(motif_ids)}
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
-    df = pd.read_csv(fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"])
+    try:
+        df = pd.read_csv(
+            fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"]
+        )
+    except pd.errors.EmptyDataError:
+        # FIMO writes NOTHING, not even its header, for a scan with no hits:
+        # `--text` prints no line, and `--oc` writes a fimo.tsv of comments
+        # only, which run_fimo strips (5.5.9). An empty file IS the no-hit table.
+        return X
     df = df[df["sequence_name"].isin(idx) & df["motif_id"].isin(mdx)]
     if df.empty:
         return X

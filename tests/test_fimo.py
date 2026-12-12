@@ -308,6 +308,22 @@ def test_a_table_without_fimos_columns_is_refused_not_read_as_no_hits(tmp_path):
     assert build_feature_matrix(fimo, ["g1"], ["PLANTED1"]).tolist() == [[4.0]]
 
 
+def test_fimos_EMPTY_no_hit_output_gives_a_zero_matrix(tmp_path):
+    """FIMO 5.5.9 writes NOTHING for a scan with no hits -- no header either --
+    in --text mode and, once run_fimo strips the comments, in --oc mode; a
+    merge of such chunks is empty too. That is the no-hit table, and it must
+    read as one: a zero matrix of the caller's shape, not pandas'
+    EmptyDataError. The positive control is the same call on a table with a
+    hit; the negative, a table that is not FIMO's (refused above)."""
+    tsv = tmp_path / "f.tsv"
+    tsv.write_text("")
+    X = build_feature_matrix(tsv, ["g1", "g2"], ["M1"])
+    assert X.tolist() == [[0.0], [0.0]]
+
+    tsv.write_text(HEADER + _row("M1", "g2", 4.0))
+    assert build_feature_matrix(tsv, ["g1", "g2"], ["M1"]).tolist() == [[0.0], [4.0]]
+
+
 def test_a_scan_with_no_hits_gives_a_zero_matrix_of_the_right_shape(tmp_path):
     tsv = tmp_path / "f.tsv"
     tsv.write_text(HEADER)
@@ -883,6 +899,38 @@ def test_fimo_ignores_text_before_the_first_header_as_split_fasta_does(
     assert list(hits["sequence_name"].astype(str)) == ["s1"]
     assert list(hits["start"]) == [5]
     assert split.read_text() == whole.read_text()
+
+
+@requires_meme
+@pytest.mark.meme
+def test_a_real_scan_with_no_hits_gives_a_zero_matrix(tmp_path, motif_db):
+    """The no-hit file each real path writes -- run_fimo in both modes and the
+    chunked scan -- fed to build_feature_matrix, beside a hit in the same run
+    as the positive control."""
+    (tmp_path / "none").mkdir()
+    (tmp_path / "one").mkdir()
+    fa, _ = _corpus(tmp_path / "none", 3, carriers=set())
+    hit, _ = _corpus(tmp_path / "one", 3, carriers={1})
+    genes = ["s0", "s1", "s2"]
+    for source in (fa, hit):
+        out = source.parent / "out"
+        tables = [
+            run_fimo(source, motif_db, out / "oc.tsv", thresh="1e-3"),
+            run_fimo(source, motif_db, out / "text.tsv", thresh="1e-3", text=True),
+        ]
+        with pytest.warns(UserWarning, match="q-value"):
+            tables.append(
+                run_fimo_parallel(
+                    source, motif_db, out / "par", n_chunks=2, thresh="1e-3"
+                )
+            )
+        for t in tables:
+            X = build_feature_matrix(t, genes, ["PLANTED1"])
+            if source is fa:
+                assert t.read_text() == "", f"{t}: FIMO wrote a no-hit table"
+                assert X.tolist() == [[0.0], [0.0], [0.0]], t
+            else:
+                assert X.tolist() == [[0.0], [16.0], [0.0]], t
 
 
 @requires_meme

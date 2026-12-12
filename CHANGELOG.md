@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`build_feature_matrix` returns the zero matrix for a scan with no hits instead of
+  raising.** FIMO writes nothing at all, not even its header, when it finds no hit: an
+  empty stdout under `--text`, and a `fimo.tsv` of comments only under `--oc`, which
+  `run_fimo` strips to an empty file. `run_fimo` (both modes) and `run_fimo_parallel`
+  therefore returned an empty file, and `build_feature_matrix` raised pandas'
+  `EmptyDataError` on it. It now returns the all-zero `(n_genes, n_motifs)` matrix its
+  docstring promised. Seen on bioconda MEME 5.5.9. The returned files are unchanged.
+
 - **`run_sea` no longer leaves a `sea.tsv` behind when it raises.** In text mode, when
   SEA exited 0 without printing a table (`--version` in `extra` does this), `run_sea`
   raised `SeaError` but had already written SEA's stdout to `<outdir>/sea.tsv`, at the
