@@ -5,3 +5,5 @@ __pycache__/
 build/
 dist/
 .venv/
+# bench/run_bench.py scratch inputs and tool outputs
+bench/.work/

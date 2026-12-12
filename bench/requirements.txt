@@ -1,0 +1,8 @@
+# Competitors benchmarked by bench/run_bench.py (pinned to the measured versions).
+# memewrap itself is installed from this checkout: pip install -e .
+-e ..[dev]  # [dev] brings pytest: the planted inputs come from tests/conftest.py
+pymemesuite==0.1.0a4
+memelite==0.5.0
+lightmotif==0.10.1
+tooluniverse==1.6.3
+pystreme @ git+https://github.com/vmindel/pystreme@13967a3ea836886a33e4eeba26c6d875759f20eb
