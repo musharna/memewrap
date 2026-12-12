@@ -176,8 +176,45 @@ def test_text_before_the_first_header_is_dropped_as_fimo_drops_it(tmp_path):
 def test_an_empty_fasta_is_refused(tmp_path):
     fa = tmp_path / "empty.fa"
     fa.write_text("")
-    with pytest.raises(ValueError, match="no FASTA records"):
+    with pytest.raises(ValueError) as e:
         split_fasta(fa, tmp_path / "chunks", 2)
+    assert str(e.value) == f"no FASTA records in {fa}"
+    assert not (tmp_path / "chunks").exists(), "refused, but wrote a chunk dir"
+
+    # Positive control: one record is enough.
+    fa.write_text(">s1\nACGT\n")
+    assert split_fasta(fa, tmp_path / "chunks", 2) == [tmp_path / "chunks/chunk_0.fa"]
+
+
+def test_n_chunks_below_one_is_refused_and_one_is_a_single_chunk(tmp_path):
+    """1 is the boundary: it must be accepted (one chunk holding every record),
+    and 0 refused with a message naming the value, before anything is read or
+    written."""
+    fa = tmp_path / "in.fa"
+    fa.write_text(">s1\nAAAA\n>s2\nCCCC\n")
+    for bad in (0, -3):
+        with pytest.raises(ValueError) as e:
+            split_fasta(fa, tmp_path / "chunks", bad)
+        assert str(e.value) == f"n_chunks must be >= 1, got {bad}"
+    assert not (tmp_path / "chunks").exists()
+
+    assert split_fasta(fa, tmp_path / "chunks", 1) == [tmp_path / "chunks/chunk_0.fa"]
+    assert (tmp_path / "chunks/chunk_0.fa").read_text() == ">s1\nAAAA\n>s2\nCCCC\n"
+
+
+def test_chunks_go_into_a_new_nested_dir_and_a_rerun_overwrites_them(tmp_path):
+    """`outdir` need not exist, nor its parents; and a second split into the same
+    outdir -- a rerun, or run_fimo_parallel, which creates outdir before it
+    splits -- replaces the chunks rather than failing on the existing dir."""
+    fa = tmp_path / "in.fa"
+    fa.write_text(">s1\nAAAA\n>s2\nCCCC\n")
+    out = tmp_path / "not" / "yet" / "there"
+    assert split_fasta(fa, out, 2) == [out / "chunk_0.fa", out / "chunk_1.fa"]
+
+    fa.write_text(">t1\nGGGG\n>t2\nTTTT\n")
+    assert split_fasta(fa, out, 2) == [out / "chunk_0.fa", out / "chunk_1.fa"]
+    assert (out / "chunk_0.fa").read_text() == ">t1\nGGGG\n"
+    assert (out / "chunk_1.fa").read_text() == ">t2\nTTTT\n"
 
 
 # --------------------------------------------------------------------------
