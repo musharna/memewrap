@@ -21,6 +21,7 @@ import pytest
 
 from conftest import PLANTED_MOTIF, requires_meme
 from memewrap.fimo import (
+    NO_QVALUES_IN_TEXT_MODE,
     FimoError,
     build_feature_matrix,
     merge_fimo_tsvs,
@@ -28,6 +29,7 @@ from memewrap.fimo import (
     run_fimo_parallel,
     split_fasta,
 )
+from memewrap import fimo as fimo_module
 from memewrap.tools import MemeToolNotFound
 
 HEADER = "motif_id\tmotif_alt_id\tsequence_name\tstart\tstop\tstrand\tscore\tp-value\tmatched_sequence\n"
@@ -558,6 +560,174 @@ def test_meme_bin_decides_which_fimo_runs(tmp_path, fake_fimo):
 
 
 # --------------------------------------------------------------------------
+# run_fimo_parallel -- FIMO mocked at subprocess.Popen
+# --------------------------------------------------------------------------
+#
+# All 87 of run_fimo_parallel's mutants read "no tests" for the same reason
+# as run_fimo's (#15). FakeFimoPopen answers each chunk as `fimo --text` 5.5.9
+# does: the header and one row per sequence carrying PLANTED_MOTIF, and NOTHING
+# -- not even the header -- for a chunk with no hit.
+
+
+def _text_hits(chunk: Path) -> str:
+    rows = []
+    for line in chunk.read_text().split(">")[1:]:
+        name, seq = line.split("\n", 1)
+        seq = seq.replace("\n", "")
+        if PLANTED_MOTIF in seq:
+            start = seq.index(PLANTED_MOTIF) + 1
+            rows.append(
+                f"PLANTED1\tplanted\t{name}\t{start}\t{start + 7}\t+\t16\t1.47e-05\t\t"
+                f"{PLANTED_MOTIF}\n"
+            )
+    return REAL_FIMO_HEADER + "".join(rows) if rows else ""
+
+
+@dataclass
+class FakeFimoPopen:
+    """`subprocess.Popen` for run_fimo_parallel. Like FakeFimo, the wrapper's
+    own keyword arguments go to the REAL Popen around a stub, so stdout=fh,
+    stderr=PIPE and text=True keep their meaning."""
+
+    exe: Path
+    # chunk file name -> (stderr, returncode) for a chunk that fails.
+    fail: dict[str, tuple[str, int]] = field(default_factory=dict)
+    argvs: list[list[str]] = field(default_factory=list)
+
+    def popen(self, cmd, **kwargs):
+        argv = list(cmd)
+        self.argvs.append(argv)
+        chunk = Path(argv[-1])
+        stderr, rc = self.fail.get(chunk.name, ("", 0))
+        stdout = "" if rc else _text_hits(chunk)
+        stub = [sys.executable, "-I", "-S", "-c", _STUB, stdout, stderr, str(rc)]
+        return _REAL_POPEN(stub, **kwargs)
+
+
+_REAL_POPEN = subprocess.Popen
+
+
+@pytest.fixture
+def fake_popen(fake_fimo, monkeypatch):
+    fake = FakeFimoPopen(fake_fimo.exe)
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", fake.popen)
+    return fake
+
+
+def _corpus(tmp_path, n, carriers):
+    """`n` sequences s0..s{n-1}; those in `carriers` carry PLANTED_MOTIF."""
+    fa = tmp_path / "in.fa"
+    fa.write_text(
+        "".join(
+            f">s{i}\nAAAA{PLANTED_MOTIF if i in carriers else 'CCCCCCCC'}GGGG\n"
+            for i in range(n)
+        )
+    )
+    db = tmp_path / "planted.meme"
+    db.write_text("MEME version 4\n")
+    return fa, db
+
+
+def _hit_row(i):
+    return f"PLANTED1\tplanted\ts{i}\t5\t12\t+\t16\t1.47e-05\t\t{PLANTED_MOTIF}\n"
+
+
+def test_the_default_parallel_scan_is_four_text_chunks_merged_under_one_header(
+    tmp_path, fake_popen
+):
+    """Defaults: 4 chunks, --text, thresh 1e-4. Chunk 0 holds s0, s4, s8, none
+    a carrier, so FIMO writes it NOTHING -- the case the source's merge lost
+    its header on. The merged table still opens with the header."""
+    fa, db = _corpus(tmp_path, 10, carriers={1, 2, 5, 9})
+    out = tmp_path / "scan"
+    with pytest.warns(UserWarning) as warned:
+        merged = run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+
+    assert [str(w.message) for w in warned] == [NO_QVALUES_IN_TEXT_MODE]
+    # Attributed to a caller, not to the line in memewrap that raises it. (Not
+    # `== __file__`: under mutmut a trampoline frame sits between this test and
+    # run_fimo_parallel, and stacklevel=2 then names the trampoline.)
+    assert Path(warned[0].filename).resolve() != Path(fimo_module.__file__).resolve()
+    assert fake_popen.argvs == [
+        [str(fake_popen.exe), "--text", "--thresh", "1e-4", str(db), str(ch)]
+        for ch in (out / f"chunk_{i}.fa" for i in range(4))
+    ]
+    assert merged == out / "fimo.tsv"
+    # Chunk order (1, 2, then 3 which is s3, s7 -- no carrier), rows in chunk.
+    assert merged.read_text() == (
+        REAL_FIMO_HEADER + _hit_row(1) + _hit_row(5) + _hit_row(9) + _hit_row(2)
+    )
+    assert (out / "fimo_0.txt").read_text() == ""
+
+
+def test_parallel_options_reach_every_chunk_in_a_new_or_existing_outdir(
+    tmp_path, fake_popen
+):
+    fa, db = _corpus(tmp_path, 3, carriers={0, 1, 2})
+    out = tmp_path / "not" / "yet" / "scan"
+    for _ in range(2):  # the second run finds outdir already there
+        with pytest.warns(UserWarning, match="q-value"):
+            merged = run_fimo_parallel(
+                fa, db, out, n_chunks=2, thresh=0.5, meme_bin=fake_popen.exe.parent
+            )
+        assert merged.read_text() == (
+            REAL_FIMO_HEADER + _hit_row(0) + _hit_row(2) + _hit_row(1)
+        )
+    one_run = [
+        [str(fake_popen.exe), "--text", "--thresh", "0.5", str(db), str(ch)]
+        for ch in (out / "chunk_0.fa", out / "chunk_1.fa")
+    ]
+    assert fake_popen.argvs == one_run + one_run
+
+
+def test_every_failed_chunk_is_reported_with_the_end_of_its_stderr(
+    tmp_path, fake_popen
+):
+    """Each failure is collected -- not only the first -- with the chunk's
+    output file, exit status and the last 400 characters of its stderr. The
+    positive control is the same scan with no failing chunk."""
+    fa, db = _corpus(tmp_path, 4, carriers={0, 1, 2, 3})
+    out = tmp_path / "scan"
+    long_err = "x" * 50 + "y" * 400
+    fake_popen.fail = {
+        "chunk_1.fa": (REAL_FIMO_FAIL_STDERR, 1),
+        "chunk_2.fa": ("\n" + long_err + "\n", 1),
+        "chunk_3.fa": ("", 2),
+    }
+    with (
+        pytest.warns(UserWarning, match="q-value"),
+        pytest.raises(FimoError) as e,
+    ):
+        run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert str(e.value) == (
+        "FIMO chunk(s) failed:\n"
+        f"  fimo_1.txt (rc=1): {REAL_FIMO_FAIL_STDERR.strip()}\n"
+        f"  fimo_2.txt (rc=1): {'y' * 400}\n"
+        "  fimo_3.txt (rc=2): "
+    )
+    assert len(fake_popen.argvs) == 4, "every chunk is launched and waited for"
+    assert not (out / "fimo.tsv").exists()
+
+    fake_popen.fail = {}
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert merged.read_text() == REAL_FIMO_HEADER + "".join(map(_hit_row, range(4)))
+
+
+def test_meme_bin_decides_which_fimo_the_chunks_run(tmp_path, fake_popen):
+    fa, db = _corpus(tmp_path, 2, carriers={0})
+    with (
+        pytest.warns(UserWarning, match="q-value"),
+        pytest.raises(MemeToolNotFound, match="'fimo' not found"),
+    ):
+        run_fimo_parallel(fa, db, tmp_path / "a")
+    assert fake_popen.argvs == []
+    with pytest.warns(UserWarning, match="q-value"):
+        run_fimo_parallel(fa, db, tmp_path / "b", meme_bin=fake_popen.exe.parent)
+    assert {argv[0] for argv in fake_popen.argvs} == {str(fake_popen.exe)}
+
+
+# --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
 
@@ -625,6 +795,36 @@ def test_fimo_receives_the_command_line_the_mocked_tests_pin(
     cmd = " ".join(argvs[-1])
     stderr = REAL_FIMO_FAIL_STDERR.strip()
     assert str(e.value) == f"fimo exited 1\n  command: {cmd}\n  stderr: {stderr}"
+
+
+@requires_meme
+@pytest.mark.meme
+def test_each_real_chunk_scan_gets_the_command_line_the_mocked_tests_pin(
+    tmp_path, monkeypatch, motif_db
+):
+    """The Popen argv FakeFimoPopen's tests assert, handed to the real fimo; and
+    a chunk with no hit really is an EMPTY file, as the fake answers it."""
+    from memewrap.tools import find_tool
+
+    argvs = []
+
+    def popen_and_record(cmd, **kwargs):
+        argvs.append(list(cmd))
+        return _REAL_POPEN(cmd, **kwargs)
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", popen_and_record)
+    fa, _ = _corpus(tmp_path, 3, carriers={1})
+    out = tmp_path / "scan"
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(fa, motif_db, out, n_chunks=3, thresh="1e-3")
+    exe = str(find_tool("fimo"))
+    assert argvs == [
+        [exe, "--text", "--thresh", "1e-3", str(motif_db), str(out / f"chunk_{i}.fa")]
+        for i in range(3)
+    ]
+    assert (out / "fimo_0.txt").read_text() == ""
+    assert (out / "fimo_2.txt").read_text() == ""
+    assert merged.read_text() == REAL_FIMO_HEADER + _hit_row(1)
 
 
 @requires_meme
