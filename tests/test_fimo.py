@@ -10,17 +10,25 @@ wrong output, one because the deliberately-broken control started passing.
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from conftest import PLANTED_MOTIF, requires_meme
 from memewrap.fimo import (
+    FimoError,
     build_feature_matrix,
     merge_fimo_tsvs,
+    run_fimo,
     run_fimo_parallel,
     split_fasta,
 )
+from memewrap.tools import MemeToolNotFound
 
 HEADER = "motif_id\tmotif_alt_id\tsequence_name\tstart\tstop\tstrand\tscore\tp-value\tmatched_sequence\n"
 
@@ -272,6 +280,284 @@ def test_a_scan_with_no_hits_gives_a_zero_matrix_of_the_right_shape(tmp_path):
 
 
 # --------------------------------------------------------------------------
+# run_fimo -- FIMO mocked at subprocess.run
+# --------------------------------------------------------------------------
+#
+# The real-execution tests below are the ones that say the wrapper works, and
+# they skip where MEME is absent -- the nightly mutation job included, where no
+# test reached past find_tool and all 118 mutants of run_fimo and
+# _raise_if_failed went unchecked (issue #15). These pin what the WRAPPER
+# decides: the exact argv, what lands in out_tsv, and each error, whole. Every
+# fixture string below is what FIMO 5.5.9 printed or wrote for the command
+# named beside it, and test_fimo_receives_the_command_line_the_mocked_tests_pin
+# shows the real binary accepting the argv pinned here.
+
+_REAL_RUN = subprocess.run
+
+# The stand-in for FIMO: prints the stdout and stderr it is handed, exits with
+# the status it is handed.
+_STUB = (
+    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
+    "sys.exit(int(sys.argv[3]))"
+)
+
+# FIMO 5.5.9's header in both modes. (HEADER above is a hand-written fixture
+# without the q-value column.)
+REAL_FIMO_HEADER = (
+    "motif_id\tmotif_alt_id\tsequence_name\tstart\tstop\tstrand\tscore\t"
+    "p-value\tq-value\tmatched_sequence\n"
+)
+# `fimo --text --thresh 1e-3 planted.meme two.fa`, stdout. --text leaves the
+# q-value column empty.
+REAL_FIMO_TEXT = (
+    REAL_FIMO_HEADER
+    + "PLANTED1\tplanted\ts1\t5\t12\t+\t16\t1.47e-05\t\tTGTCTCTC\n"
+    + "PLANTED1\tplanted\ts2\t3\t10\t-\t16\t1.47e-05\t\tTGTCTCTC\n"
+)
+# `fimo --oc oc --thresh 1e-3 --max-stored-scores 100000 planted.meme two.fa`,
+# oc/fimo.tsv: the same rows WITH q-values, then a blank line and FIMO's
+# provenance comments, which run_fimo strips.
+REAL_FIMO_OC_ROWS = (
+    REAL_FIMO_HEADER
+    + "PLANTED1\tplanted\ts1\t5\t12\t+\t16\t1.47e-05\t0.00022\tTGTCTCTC\n"
+    + "PLANTED1\tplanted\ts2\t3\t10\t-\t16\t1.47e-05\t0.00022\tTGTCTCTC\n"
+)
+REAL_FIMO_OC_TRAILER = (
+    "\n"
+    "# FIMO (Find Individual Motif Occurrences): Version 5.5.9 compiled on May 27 2026 at 12:41:17\n"
+    "# The format of this file is described at https://meme-suite.org/meme/doc/fimo-output-format.html#tsv_results.\n"
+    "# fimo --oc oc --thresh 1e-3 --max-stored-scores 100000 planted.meme two.fa\n"
+)
+REAL_FIMO_OC_TSV = REAL_FIMO_OC_ROWS + REAL_FIMO_OC_TRAILER
+# The same --oc run's stderr. --oc prints nothing to stdout.
+REAL_FIMO_OC_STDERR = (
+    "Using motif +PLANTED1 of width 8.\nUsing motif -PLANTED1 of width 8.\n"
+    "Finding best site passing the output threshold in each of the 2 sequences.\n"
+    "Found a best site in 2 sequences.\nComputing q-values.\n"
+)
+# `fimo --text --thresh 1e-3 two.fa two.fa` (a FASTA as the motif file): exit
+# 1, nothing on stdout, and this on stderr.
+FIMO_FATAL = "FATAL: An error occurred reading the motif file."
+REAL_FIMO_FAIL_STDERR = (
+    "Warning: text mode turns off computation of q-values\n"
+    "There were no convincing matches to any MEME Suite motif format.\n"
+    f"{FIMO_FATAL}\n\n"
+)
+# 2001 characters once stripped. A FimoError carries the LAST 2000 -- the end
+# is where FIMO says what went wrong -- so of these only the leading "#" goes.
+LONG_STDERR = "\n#" + "." * (1999 - len(FIMO_FATAL)) + "\n" + FIMO_FATAL + "\n\n"
+STDERR_TAIL = LONG_STDERR.strip()[1:]
+assert len(STDERR_TAIL) == 2000
+
+
+@dataclass
+class FakeFimo:
+    """`subprocess.run` for run_fimo: records each argv and answers as FIMO would.
+
+    The call's own keyword arguments go to the REAL subprocess.run, around a
+    stub process. So stdout=, stderr=, text= and check= keep their real
+    meaning: drop one and the wrapper gets None, bytes, its own stdout or a
+    CalledProcessError, exactly as it would from FIMO.
+    """
+
+    exe: Path
+    stdout: str = REAL_FIMO_TEXT
+    # What `--oc` writes to <oc>/fimo.tsv, or None to write nothing.
+    oc_table: str | None = REAL_FIMO_OC_TSV
+    stderr: str = ""
+    returncode: int = 0
+    argvs: list[list[str]] = field(default_factory=list)
+
+    def run(self, cmd, **kwargs):
+        argv = list(cmd)
+        self.argvs.append(argv)
+        if self.oc_table is not None and "--oc" in argv:
+            oc = Path(argv[argv.index("--oc") + 1])
+            oc.mkdir(parents=True, exist_ok=True)
+            (oc / "fimo.tsv").write_text(self.oc_table)
+        stub = [sys.executable, "-I", "-S", "-c", _STUB]
+        stub += [self.stdout, self.stderr, str(self.returncode)]
+        return _REAL_RUN(stub, **kwargs)
+
+
+@pytest.fixture
+def fake_fimo(tmp_path, monkeypatch):
+    bindir = tmp_path / "meme_bin"
+    bindir.mkdir()
+    exe = bindir / "fimo"
+    # An executable file, so the real find_tool resolves it through meme_bin=.
+    # It exits 99 if anything ever runs it: a patch that did not bind fails loud.
+    exe.write_text(
+        "#!/bin/sh\necho 'stub fimo ran: subprocess.run is not patched' >&2\nexit 99\n"
+    )
+    exe.chmod(0o755)
+    # Nothing else to find: meme_bin= is the only way to this fimo.
+    monkeypatch.delenv("MEME_BIN", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty_PATH"))
+    fake = FakeFimo(exe)
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", fake.run)
+    return fake
+
+
+def _scan_inputs(tmp_path):
+    """A FASTA and a motif file. They have to exist; nothing reads them."""
+    fa = tmp_path / "two.fa"
+    fa.write_text(">s1\nCCCCTGTCTCTCGGGG\n")
+    db = tmp_path / "planted.meme"
+    db.write_text("MEME version 4\n")
+    return fa, db
+
+
+def test_the_default_run_uses_oc_mode_and_keeps_only_fimos_table(
+    tmp_path, fake_fimo, capfd
+):
+    """Every default at once: --oc (not --text), thresh 1e-4, 100000 stored
+    scores, a hidden work dir beside out_tsv. out_tsv is fimo.tsv minus its
+    trailing blank line and `#` provenance, and FIMO's stdout reaches neither
+    out_tsv nor the caller's terminal."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    fake_fimo.stdout = "stdout noise\n"  # --oc mode must discard it
+    fake_fimo.stderr = REAL_FIMO_OC_STDERR
+    capfd.readouterr()
+
+    assert run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent) == out
+
+    workdir = tmp_path / ".hits_fimo_oc"
+    assert fake_fimo.argvs == [
+        [
+            *(str(fake_fimo.exe), "--oc", str(workdir), "--thresh", "1e-4"),
+            *("--max-stored-scores", "100000", str(db), str(fa)),
+        ]
+    ]
+    assert out.read_text() == REAL_FIMO_OC_ROWS
+    # FIMO's own file is left where FIMO wrote it.
+    assert (workdir / "fimo.tsv").read_text() == REAL_FIMO_OC_TSV
+    assert capfd.readouterr().out == ""
+
+
+def test_oc_mode_options_reach_fimo_and_a_missing_parent_dir_is_made(
+    tmp_path, fake_fimo
+):
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "not" / "yet" / "scan.tsv"
+    run_fimo(
+        fa, db, out, thresh=0.01, max_stored_scores=7, meme_bin=fake_fimo.exe.parent
+    )
+    assert fake_fimo.argvs == [
+        [
+            *(str(fake_fimo.exe), "--oc", str(out.parent / ".scan_fimo_oc")),
+            *("--thresh", "0.01", "--max-stored-scores", "7", str(db), str(fa)),
+        ]
+    ]
+    assert out.read_text() == REAL_FIMO_OC_ROWS
+
+
+def test_a_no_hit_oc_run_gives_an_empty_table(tmp_path, fake_fimo):
+    """FIMO 5.5.9's fimo.tsv for a scan with no hits has NO header: a blank line
+    and the provenance comments only. Stripped, nothing is left."""
+    fa, db = _scan_inputs(tmp_path)
+    fake_fimo.oc_table = REAL_FIMO_OC_TRAILER
+    out = run_fimo(fa, db, tmp_path / "hits.tsv", meme_bin=fake_fimo.exe.parent)
+    assert out.read_text() == ""
+
+
+def test_text_mode_streams_fimos_stdout_to_out_tsv(tmp_path, fake_fimo):
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "deeper" / "t.tsv"
+    fake_fimo.stderr = "Warning: text mode turns off computation of q-values\n"
+    assert run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent) == out
+    run_fimo(fa, db, out, text=True, thresh=0.5, meme_bin=fake_fimo.exe.parent)
+
+    assert fake_fimo.argvs == [
+        [str(fake_fimo.exe), "--text", "--thresh", "1e-4", str(db), str(fa)],
+        [str(fake_fimo.exe), "--text", "--thresh", "0.5", str(db), str(fa)],
+    ]
+    # Overwritten by the second run, not appended to.
+    assert out.read_text() == REAL_FIMO_TEXT
+    assert not (out.parent / ".t_fimo_oc").exists()
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["oc", "text"])
+def test_a_failed_run_raises_FimoError_with_the_command_and_stderr(
+    tmp_path, fake_fimo, text
+):
+    """FIMO exits 1 on a fatal error. The message names the exit status, the
+    command as run, and the end of stderr; the positive control in the same
+    test is a zero exit, which raises nothing."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+
+    fake_fimo.oc_table = None  # a failing FIMO writes no fimo.tsv
+    fake_fimo.stdout = ""
+    fake_fimo.returncode = 1
+    for stderr, tail in [
+        (REAL_FIMO_FAIL_STDERR, REAL_FIMO_FAIL_STDERR.strip()),
+        (LONG_STDERR, STDERR_TAIL),
+        ("", ""),
+    ]:
+        fake_fimo.stderr = stderr
+        with pytest.raises(FimoError) as e:
+            run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+        cmd = " ".join(fake_fimo.argvs[-1])
+        assert str(e.value) == f"fimo exited 1\n  command: {cmd}\n  stderr: {tail}"
+
+    fake_fimo.returncode = 2
+    fake_fimo.stderr = "Segmentation fault\n"
+    with pytest.raises(FimoError) as e:
+        run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+    assert str(e.value).splitlines()[0] == "fimo exited 2"
+    assert str(e.value).splitlines()[-1] == "  stderr: Segmentation fault"
+
+
+def test_an_oc_run_that_exits_0_without_a_table_is_an_error(tmp_path, fake_fimo):
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    fake_fimo.oc_table = None
+    with pytest.raises(FimoError) as e:
+        run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent)
+    produced = tmp_path / ".hits_fimo_oc" / "fimo.tsv"
+    cmd = " ".join(fake_fimo.argvs[-1])
+    assert str(e.value) == f"fimo exited 0 but wrote no {produced}\n  command: {cmd}"
+    assert not out.exists()
+
+    # Positive control: the same call, once FIMO writes its table.
+    fake_fimo.oc_table = REAL_FIMO_OC_TSV
+    assert run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent).read_text() == (
+        REAL_FIMO_OC_ROWS
+    )
+
+
+def test_missing_inputs_are_refused_before_fimo_is_looked_up(tmp_path, fake_fimo):
+    fa, db = _scan_inputs(tmp_path)
+    absent = tmp_path / "absent"
+    out = tmp_path / "o" / "hits.tsv"
+    with pytest.raises(FileNotFoundError) as e:
+        run_fimo(absent, db, out, meme_bin=fake_fimo.exe.parent)
+    assert str(e.value) == f"FASTA does not exist: {absent}"
+    with pytest.raises(FileNotFoundError) as e:
+        run_fimo(fa, absent, out, meme_bin=fake_fimo.exe.parent)
+    assert str(e.value) == f"motif file does not exist: {absent}"
+    assert fake_fimo.argvs == []
+    assert not out.parent.exists()
+
+    # Positive control: both present, and the paths may be strings.
+    assert run_fimo(str(fa), str(db), str(out), meme_bin=fake_fimo.exe.parent) == out
+
+
+def test_meme_bin_decides_which_fimo_runs(tmp_path, fake_fimo):
+    """The only fimo here is in meme_bin (PATH and MEME_BIN hold none): without
+    the argument run_fimo must fail to find it, and with it, run exactly it."""
+    fa, db = _scan_inputs(tmp_path)
+    with pytest.raises(MemeToolNotFound, match="'fimo' not found"):
+        run_fimo(fa, db, tmp_path / "hits.tsv")
+    assert fake_fimo.argvs == []
+    run_fimo(fa, db, tmp_path / "hits.tsv", meme_bin=fake_fimo.exe.parent)
+    assert fake_fimo.argvs[0][0] == str(fake_fimo.exe)
+
+
+# --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
 
@@ -298,6 +584,47 @@ def test_fimo_finds_the_planted_motif_across_chunks(tmp_path, small_fasta, motif
     assert found == expected, f"missing sequences: {sorted(expected - found)}"
 
     assert df["matched_sequence"].str.contains(PLANTED_MOTIF).any()
+
+
+@requires_meme
+@pytest.mark.meme
+def test_fimo_receives_the_command_line_the_mocked_tests_pin(
+    tmp_path, monkeypatch, motif_db
+):
+    """The argv shapes the mocked run_fimo tests assert, each handed to the REAL
+    fimo, recorded on the way through and asserted, so the pinned command is
+    shown to be one FIMO 5.5.9 accepts and answers as the fixtures say."""
+    from memewrap.tools import find_tool
+
+    argvs = []
+
+    def run_and_record(cmd, **kwargs):
+        argvs.append(list(cmd))
+        return _REAL_RUN(cmd, **kwargs)
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", run_and_record)
+    fa = tmp_path / "two.fa"
+    fa.write_text(">s1\nCCCCTGTCTCTCGGGG\n>s2\nAAGAGAGACAAAA\n")
+    exe = str(find_tool("fimo"))
+
+    oc = run_fimo(fa, motif_db, tmp_path / "oc.tsv", thresh="1e-3")
+    text = run_fimo(fa, motif_db, tmp_path / "text.tsv", thresh="1e-3", text=True)
+    assert argvs == [
+        [
+            *(exe, "--oc", str(tmp_path / ".oc_fimo_oc"), "--thresh", "1e-3"),
+            *("--max-stored-scores", "100000", str(motif_db), str(fa)),
+        ],
+        [exe, "--text", "--thresh", "1e-3", str(motif_db), str(fa)],
+    ]
+    assert oc.read_text() == REAL_FIMO_OC_ROWS
+    assert text.read_text() == REAL_FIMO_TEXT
+
+    # The failure the mocked tests replay: a FASTA as the motif file.
+    with pytest.raises(FimoError) as e:
+        run_fimo(fa, fa, tmp_path / "fail.tsv", thresh="1e-3", text=True)
+    cmd = " ".join(argvs[-1])
+    stderr = REAL_FIMO_FAIL_STDERR.strip()
+    assert str(e.value) == f"fimo exited 1\n  command: {cmd}\n  stderr: {stderr}"
 
 
 @requires_meme
