@@ -144,6 +144,35 @@ def test_more_chunks_than_sequences_yields_no_EMPTY_chunks(tmp_path):
     assert all(p.read_text().count(">") > 0 for p in parts)
 
 
+def test_a_split_writes_every_record_back_byte_for_byte(tmp_path):
+    """The reader is checked by what the chunk files hold, character for
+    character: the header after `>` exactly as written (a trailing tab
+    included), a multi-line sequence joined with nothing between its lines, a
+    sequence ending in `X` (a masked base) kept, and the blank line dropped.
+    Counting `>` -- all the tests above do -- passes on a reader that mangles
+    every one of these."""
+    fa = tmp_path / "in.fa"
+    fa.write_text(">s1 first record\t\nACGT\nTTGX\n\n>s2\nGGGG\nCCCC\n")
+    (one,) = split_fasta(fa, tmp_path / "one", 1)
+    assert one.read_text() == ">s1 first record\t\nACGTTTGX\n>s2\nGGGGCCCC\n"
+
+    # Round-robin: each record lands whole in its own chunk.
+    a, b = split_fasta(fa, tmp_path / "two", 2)
+    assert a.read_text() == ">s1 first record\t\nACGTTTGX\n"
+    assert b.read_text() == ">s2\nGGGGCCCC\n"
+
+
+def test_text_before_the_first_header_is_dropped_as_fimo_drops_it(tmp_path):
+    """FIMO 5.5.9 skips anything before the first `>` (seen in
+    test_fimo_ignores_text_before_the_first_header_as_split_fasta_does), so a
+    split must too: the records that follow are written whole, and the orphan
+    line is in no chunk."""
+    fa = tmp_path / "in.fa"
+    fa.write_text("ORPHAN\nACGT\n>s1\nTTTT\n")
+    (one,) = split_fasta(fa, tmp_path / "one", 1)
+    assert one.read_text() == ">s1\nTTTT\n"
+
+
 def test_an_empty_fasta_is_refused(tmp_path):
     fa = tmp_path / "empty.fa"
     fa.write_text("")
@@ -232,6 +261,30 @@ def test_fimo_finds_the_planted_motif_across_chunks(tmp_path, small_fasta, motif
     assert found == expected, f"missing sequences: {sorted(expected - found)}"
 
     assert df["matched_sequence"].str.contains(PLANTED_MOTIF).any()
+
+
+@requires_meme
+@pytest.mark.meme
+def test_fimo_ignores_text_before_the_first_header_as_split_fasta_does(
+    tmp_path, motif_db
+):
+    """The contract test_text_before_the_first_header_is_dropped_as_fimo_drops_it
+    pins, checked against FIMO itself. The orphan line carries the planted motif,
+    so a FIMO that scanned it would report a hit for it; FIMO run directly on
+    the unsplit file and the chunked scan must report the same single hit."""
+    from memewrap.fimo import run_fimo
+
+    fa = tmp_path / "lead.fa"
+    fa.write_text(f"AAAA{PLANTED_MOTIF}AAAA\n>s1\nCCCC{PLANTED_MOTIF}GGGG\n")
+    whole = run_fimo(fa, motif_db, tmp_path / "whole.tsv", thresh="1e-3", text=True)
+    with pytest.warns(UserWarning, match="q-value"):
+        split = run_fimo_parallel(
+            fa, motif_db, tmp_path / "split", n_chunks=2, thresh="1e-3"
+        )
+    hits = pd.read_csv(whole, sep="\t")
+    assert list(hits["sequence_name"].astype(str)) == ["s1"]
+    assert list(hits["start"]) == [5]
+    assert split.read_text() == whole.read_text()
 
 
 @requires_meme
