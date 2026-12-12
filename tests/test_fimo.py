@@ -127,6 +127,20 @@ def test_a_chunk_without_a_header_is_still_included(tmp_path):
     assert len(out.read_text().splitlines()) == 3
 
 
+def test_a_MEME_4_header_starting_with_hash_is_kept_once(tmp_path):
+    """FIMO 4.x's --text header began `#pattern name`, not `motif_id`. It is a
+    header all the same: kept from the first part, stripped from the rest."""
+    old = "#pattern name\tsequence name\tstart\tstop\tstrand\tscore\tp-value\tq-value\tmatched sequence\n"
+    row0 = "M1\tseq0\t1\t8\t+\t10\t1e-05\t\tTGTCTCTC\n"
+    row1 = "M1\tseq1\t1\t8\t+\t11\t1e-05\t\tTGTCTCTC\n"
+    a = tmp_path / "a.txt"
+    b = tmp_path / "b.txt"
+    a.write_text(old + row0)
+    b.write_text(old + row1)
+    out = merge_fimo_tsvs([a, b], tmp_path / "m.tsv")
+    assert out.read_text() == old + row0 + row1
+
+
 def test_merging_nothing_yields_an_empty_file(tmp_path):
     out = merge_fimo_tsvs([], tmp_path / "m.tsv")
     assert out.read_text() == ""
@@ -272,6 +286,26 @@ def test_ids_absent_from_the_caller_lists_are_ignored(tmp_path):
     tsv.write_text(HEADER + _row("M1", "g1", 4.0) + _row("M1", "not_modelled", 99.0))
     X = build_feature_matrix(tsv, ["g1"], ["M1"])
     assert X.shape == (1, 1) and X[0, 0] == 4.0
+
+
+def test_a_table_without_fimos_columns_is_refused_not_read_as_no_hits(tmp_path):
+    """Handed some other MEME table (here SEA's), the matrix must fail loudly:
+    its ids would match none of the caller's, and an all-zero matrix is exactly
+    what "no hits" looks like. The positive control is a FIMO table."""
+    sea = tmp_path / "sea.tsv"
+    sea.write_text(
+        "RANK\tDB\tID\tALT_ID\tCONSENSUS\tTP\tTP%\tFP\tFP%\tENR_RATIO\tSCORE_THR\t"
+        "PVALUE\tLOG_PVALUE\tEVALUE\tLOG_EVALUE\tQVALUE\tLOG_QVALUE\n"
+        "1\tdb\tPLANTED1\tplanted\tTGTCTCTC\t9\t90\t0\t0\t9\t8\t1e-5\t-11\t1e-4\t-9\t1e-4\t-9\n"
+    )
+    with pytest.raises(ValueError, match="columns expected but not found") as e:
+        build_feature_matrix(sea, ["g1"], ["PLANTED1"])
+    for col in ("motif_id", "sequence_name", "score"):
+        assert repr(col) in str(e.value)
+
+    fimo = tmp_path / "f.tsv"
+    fimo.write_text(HEADER + _row("PLANTED1", "g1", 4.0))
+    assert build_feature_matrix(fimo, ["g1"], ["PLANTED1"]).tolist() == [[4.0]]
 
 
 def test_a_scan_with_no_hits_gives_a_zero_matrix_of_the_right_shape(tmp_path):
