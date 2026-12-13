@@ -362,3 +362,39 @@ def test_a_streme_failure_carries_its_stderr(tmp_path):
     msg = str(e.value)
     assert "streme exited" in msg
     assert "stderr:" in msg and "command:" in msg
+
+
+def _command_line(streme_txt: Path) -> str:
+    """The argv STREME parsed, as it records it in streme.txt (argv[0] as `streme`)."""
+    (line,) = [
+        ln for ln in streme_txt.read_text().splitlines() if ln.startswith("COMMAND:")
+    ]
+    return line.removeprefix("COMMAND:\t")
+
+
+@requires_meme
+@pytest.mark.meme
+def test_streme_receives_the_command_line_the_mocked_tests_pin(
+    tmp_path, primary_fasta, control_fasta
+):
+    """The second argv of test_every_option_reaches_the_command_line_once_and_in_order,
+    sent to the real STREME: it exits 0, and the command line it records is that
+    argv. So the flags the mocks pin are flags STREME accepts and reads."""
+    out = tmp_path / "o"
+    got = run_streme(
+        primary_fasta,
+        control_fasta,
+        out,
+        order=1,
+        thresh=0.01,
+        extra=["--patience", "2"],
+    )
+    assert got == out / "streme.txt"
+    head = ["streme", "--p", primary_fasta, "--n", control_fasta, "--oc", out]
+    flags = ["--minw", 8, "--maxw", 15, "--dna", "--order", 1, "--thresh", 0.01]
+    assert _command_line(got) == " ".join(map(str, [*head, *flags, "--patience", 2]))
+    # STREME names a motif by either strand; at these widths it reports this
+    # corpus's planted motif as its reverse complement.
+    revcomp = PLANTED_MOTIF[::-1].translate(str.maketrans("ACGT", "TGCA"))
+    motifs = [ln for ln in got.read_text().splitlines() if ln.startswith("MOTIF")]
+    assert motifs and (PLANTED_MOTIF in motifs[0] or revcomp in motifs[0])
