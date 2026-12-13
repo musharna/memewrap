@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pandas as pd
 import pytest
 
 from conftest import requires_meme
@@ -15,6 +16,56 @@ TT_HEADER = (
 
 def _tt_row(q, t, q_value):
     return f"{q}\t{t}\t0\t1e-06\t1e-04\t{q_value}\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+
+
+# What TOMTOM 5.5.9 (bioconda) wrote to <oc>/tomtom.tsv for the command in each
+# trailer. planted.meme is conftest's `motif_db` (PLANTED1, TGTCTCTC); other.meme
+# holds OTHER1 (AAAACCCC); two.meme holds PLANTED1 and DECOY1 (GATTACAG). TT_HEADER
+# above is TOMTOM's header byte for byte.
+def _tt_trailer(command: str) -> str:
+    return (
+        "\n"
+        "# Tomtom (Motif Comparison Tool): Version 5.5.9 compiled on May 27 2026 at 12:41:21\n"
+        "# The format of this file is described at https://meme-suite.org/meme/doc/tomtom-output-format.html.\n"
+        f"# tomtom {command}\n"
+    )
+
+
+# A query motif matching a target set that holds it twice, plus DECOY1: six rows,
+# two query motifs, each matching PLANTED1 twice or once.
+REAL_TT_MULTI_ROWS = (
+    TT_HEADER
+    + "PLANTED1\tPLANTED1\t0\t2.96784e-05\t8.90353e-05\t8.90353e-05\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+    + "PLANTED1\tPLANTED1\t0\t2.96784e-05\t8.90353e-05\t8.90353e-05\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+    + "PLANTED1\tDECOY1\t1\t0.964507\t2.89352\t0.999992\t7\tTGTCTCTC\tCTGTAATC\t-\n"
+    + "DECOY1\tDECOY1\t0\t3.50745e-05\t0.000105223\t0.000210447\t8\tGATTACAG\tGATTACAG\t+\n"
+    + "DECOY1\tPLANTED1\t1\t0.972272\t2.91682\t0.999995\t7\tGATTACAG\tGAGAGACA\t-\n"
+    + "DECOY1\tPLANTED1\t1\t0.972272\t2.91682\t0.999995\t7\tGATTACAG\tGAGAGACA\t-\n"
+)
+REAL_TT_MULTI_TSV = REAL_TT_MULTI_ROWS + _tt_trailer(
+    "-oc multi -no-ssc -thresh 1.0 -dist ed -min-overlap 4 two.meme planted.meme two.meme"
+)
+# planted.meme against itself: the one self-match.
+REAL_TT_SELF_ROWS = (
+    TT_HEADER
+    + "PLANTED1\tPLANTED1\t0\t3.05173e-05\t3.05173e-05\t6.10347e-05\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+)
+REAL_TT_SELF_TSV = REAL_TT_SELF_ROWS + _tt_trailer(
+    "-oc self -thresh 0.5 -dist ed -min-overlap 4 planted.meme planted.meme"
+)
+# planted.meme against other.meme: TOMTOM reports the comparison, at q ~ 1.
+REAL_TT_UNRELATED_ROWS = (
+    TT_HEADER
+    + "PLANTED1\tOTHER1\t0\t0.964685\t0.964685\t0.999992\t8\tTGTCTCTC\tGGGGTTTT\t-\n"
+)
+REAL_TT_UNRELATED_TSV = REAL_TT_UNRELATED_ROWS + _tt_trailer(
+    "-oc none -no-ssc -thresh 1.0 -dist ed -min-overlap 4 planted.meme other.meme"
+)
+# planted.meme against itself under a -thresh nothing passes: the header, then
+# the trailer. No row.
+REAL_TT_EMPTY_TSV = TT_HEADER + _tt_trailer(
+    "-oc strict -no-ssc -thresh 1e-9 -dist ed -min-overlap 4 planted.meme planted.meme"
+)
 
 
 # --------------------------------------------------------------------------
@@ -38,10 +89,70 @@ def test_the_trailing_comment_block_is_dropped(tmp_path):
     assert df.iloc[0]["Query_ID"] == "M1"
 
 
-def test_a_header_only_file_reads_as_no_matches(tmp_path):
+def test_tomtoms_no_match_table_reads_as_no_rows_under_its_columns(tmp_path):
     p = tmp_path / "tomtom.tsv"
-    p.write_text(TT_HEADER)
-    assert read_tomtom(p).empty
+    p.write_text(REAL_TT_EMPTY_TSV)
+    df = read_tomtom(p)
+    assert df.empty
+    assert list(df.columns) == TT_HEADER.rstrip("\n").split("\t")
+
+
+def test_tomtoms_real_table_reads_whole_with_numeric_columns(tmp_path):
+    """Every row and value of a real tomtom.tsv, numeric columns as numbers --
+    match_count compares q-value against a float, so a q-value read as text
+    would raise, or worse, compare as text."""
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(REAL_TT_MULTI_TSV)
+    expected = pd.DataFrame(
+        {
+            "Query_ID": ["PLANTED1"] * 3 + ["DECOY1"] * 3,
+            "Target_ID": [
+                "PLANTED1",
+                "PLANTED1",
+                "DECOY1",
+                "DECOY1",
+                "PLANTED1",
+                "PLANTED1",
+            ],
+            "Optimal_offset": [0, 0, 1, 0, 1, 1],
+            "p-value": [
+                2.96784e-05,
+                2.96784e-05,
+                0.964507,
+                3.50745e-05,
+                0.972272,
+                0.972272,
+            ],
+            "E-value": [
+                8.90353e-05,
+                8.90353e-05,
+                2.89352,
+                0.000105223,
+                2.91682,
+                2.91682,
+            ],
+            "q-value": [
+                8.90353e-05,
+                8.90353e-05,
+                0.999992,
+                0.000210447,
+                0.999995,
+                0.999995,
+            ],
+            "Overlap": [8, 8, 7, 8, 7, 7],
+            "Query_consensus": ["TGTCTCTC"] * 3 + ["GATTACAG"] * 3,
+            "Target_consensus": [
+                "TGTCTCTC",
+                "TGTCTCTC",
+                "CTGTAATC",
+                "GATTACAG",
+                "GAGAGACA",
+                "GAGAGACA",
+            ],
+            "Orientation": ["+", "+", "-", "+", "-", "-"],
+        }
+    )
+    pd.testing.assert_frame_equal(read_tomtom(p), expected)
 
 
 # --------------------------------------------------------------------------
