@@ -249,14 +249,6 @@ def test_the_q_threshold_is_applied_HERE_not_only_by_tomtom(tmp_path, motif_db):
     )
 
 
-def test_a_tomtom_threshold_below_the_q_threshold_is_refused(tmp_path, motif_db):
-    """Otherwise TOMTOM discards rows this function is supposed to count, and the
-    returned number is a floor rather than the answer -- with nothing to
-    distinguish 'no matches' from 'matches thrown away upstream'."""
-    with pytest.raises(ValueError, match="below q_thresh"):
-        match_count(motif_db, motif_db, q_thresh=0.5, tomtom_thresh=0.1)
-
-
 @requires_meme
 @pytest.mark.meme
 def test_the_written_tsv_keeps_matches_beyond_the_q_threshold(tmp_path, motif_db):
@@ -578,3 +570,145 @@ def test_tomtom_receives_the_command_line_the_mocked_tests_pin(
     with pytest.raises(TomtomError, match=r"^tomtom exited 1\n"):
         run_tomtom(fa, motif_db, out)
     assert sorted(p.name for p in out.iterdir()) == ["tomtom.html", "tomtom.xml"]
+
+
+# --------------------------------------------------------------------------
+# match_count -- TOMTOM mocked at subprocess.run
+# --------------------------------------------------------------------------
+#
+# 35 of match_count's 36 mutants survived the nightly (#15): every test that
+# reached past its threshold check ran the real TOMTOM, and skipped. These run
+# it through FakeTomtom on TOMTOM 5.5.9's own tables, and pin the argv it
+# hands run_tomtom, the outdir it picks, and the count, exactly.
+
+
+def _count_argv(exe, outdir, query, target, thresh="1.0"):
+    """The argv match_count has run_tomtom send: TOMTOM at `thresh`, -no-ssc."""
+    return [
+        *(str(exe), "-oc", str(outdir), "-no-ssc", "-thresh", thresh),
+        *("-dist", "ed", "-min-overlap", "4", str(query), str(target)),
+    ]
+
+
+def test_the_count_is_of_distinct_query_motifs_strictly_below_q_thresh(
+    tmp_path, fake_tomtom
+):
+    """REAL_TT_MULTI_TSV: PLANTED1 matches at q 8.90353e-05 (twice) and 0.999992;
+    DECOY1 at 0.000210447 and 0.999995 (twice)."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    fake_tomtom.table = REAL_TT_MULTI_TSV
+
+    def count(**kw):
+        return match_count(q, t, outdir=out, meme_bin=bindir, **kw)
+
+    assert count() == 2  # default q_thresh 0.1: three rows, two query motifs
+    assert count(q_thresh=1e-4) == 1  # PLANTED1's two rows count once
+    assert count(q_thresh=0.000210447) == 1  # DECOY1's q is not below itself
+    assert count(q_thresh=0.00021045) == 2
+    assert fake_tomtom.argvs == [_count_argv(fake_tomtom.exe, out, q, t)] * 4
+
+
+def test_matches_at_or_above_q_thresh_count_zero(tmp_path, fake_tomtom):
+    """The real comparison with an unrelated motif: TOMTOM reports it, at q
+    0.999992. The default q_thresh (0.1) and anything up to that q exclude it;
+    only a q_thresh above it counts it."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    fake_tomtom.table = REAL_TT_UNRELATED_TSV
+    assert match_count(q, t, outdir=out, meme_bin=bindir) == 0
+    assert match_count(q, t, q_thresh=0.999992, outdir=out, meme_bin=bindir) == 0
+    assert match_count(q, t, q_thresh=1.0, outdir=out, meme_bin=bindir) == 1
+
+    # And TOMTOM's no-match table, header and trailer only, is zero too.
+    fake_tomtom.table = REAL_TT_EMPTY_TSV
+    assert match_count(q, t, outdir=out, meme_bin=bindir) == 0
+    assert match_count(q, t, q_thresh=1.0, outdir=out, meme_bin=bindir) == 0
+
+
+def test_tomtom_thresh_is_what_tomtom_runs_at(tmp_path, fake_tomtom):
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    assert match_count(q, t, tomtom_thresh=0.5, outdir=out, meme_bin=bindir) == 1
+    assert fake_tomtom.argvs == [_count_argv(fake_tomtom.exe, out, q, t, "0.5")]
+
+
+def test_a_tomtom_threshold_below_the_q_threshold_is_refused(tmp_path, fake_tomtom):
+    """Otherwise TOMTOM discards rows this function is supposed to count, and the
+    returned number is a floor rather than the answer -- with nothing to
+    distinguish 'no matches' from 'matches thrown away upstream'. Equal
+    thresholds discard nothing the count would keep, so they run."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        match_count(q, t, q_thresh=0.5, tomtom_thresh=0.1, outdir=out, meme_bin=bindir)
+    assert str(e.value) == (
+        "tomtom_thresh (0.1) is below q_thresh (0.5): TOMTOM would discard "
+        "matches this function is meant to count, and the count would silently "
+        "be a floor rather than the answer"
+    )
+    assert fake_tomtom.argvs == []
+    assert not out.exists()
+
+    n = match_count(q, t, q_thresh=0.5, tomtom_thresh=0.5, outdir=out, meme_bin=bindir)
+    assert n == 1
+    assert fake_tomtom.argvs == [_count_argv(fake_tomtom.exe, out, q, t, "0.5")]
+
+
+def test_the_default_outdir_is_beside_the_query_named_for_the_targets_dir(
+    tmp_path, fake_tomtom, monkeypatch
+):
+    """STREME always writes `streme.txt`, so the target's DIRECTORY names the
+    comparison; a target with no directory part falls back to its stem. A
+    given outdir is used as given."""
+    bindir = fake_tomtom.exe.parent
+    (tmp_path / "q").mkdir()
+    (tmp_path / "targ_a").mkdir()
+    (q,) = _motif_files(tmp_path / "q", "query.meme")
+    (t,) = _motif_files(tmp_path / "targ_a", "streme.txt")
+
+    assert match_count(q, t, meme_bin=bindir) == 1
+    auto = tmp_path / "q" / "tomtom_vs_targ_a"
+    assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, auto, q, t)
+    assert (auto / "tomtom.tsv").read_text() == REAL_TT_SELF_TSV
+
+    # A bare relative filename: its parent's name is "".
+    monkeypatch.chdir(tmp_path)
+    _motif_files(tmp_path, "null_7.meme")
+    assert match_count(q, "null_7.meme", meme_bin=str(bindir)) == 1
+    stem = tmp_path / "q" / "tomtom_vs_null_7"
+    assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, stem, q, "null_7.meme")
+
+    given = tmp_path / "given"
+    assert match_count(str(q), str(t), outdir=str(given), meme_bin=bindir) == 1
+    assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, given, q, t)
+    assert sorted(p.name for p in (tmp_path / "q").iterdir()) == [
+        "query.meme",
+        "tomtom_vs_null_7",
+        "tomtom_vs_targ_a",
+    ]
+
+
+@requires_meme
+@pytest.mark.meme
+def test_the_replayed_tables_are_what_real_tomtom_writes(
+    tmp_path, motif_db, enrichment_db
+):
+    """Each table the mocked tests replay, regenerated by the real TOMTOM with
+    match_count's argv (-no-ssc, -thresh 1.0) and compared row for row. The
+    trailer is left out: it names the build and this run's paths."""
+    other = tmp_path / "other.meme"
+    other.write_text(REAL_OTHER_MEME)
+
+    def rows(tsv):
+        return tsv.read_text().split("\n# Tomtom", 1)[0]
+
+    def run(query, targets, name, thresh=1.0):
+        return run_tomtom(query, targets, tmp_path / name, thresh=thresh, no_ssc=True)
+
+    assert rows(run(enrichment_db, [motif_db, enrichment_db], "multi")) == (
+        REAL_TT_MULTI_ROWS
+    )
+    assert rows(run(motif_db, motif_db, "self")) == REAL_TT_SELF_ROWS
+    assert rows(run(motif_db, other, "unrelated")) == REAL_TT_UNRELATED_ROWS
+    assert rows(run(motif_db, motif_db, "none", thresh=1e-9)) == TT_HEADER
