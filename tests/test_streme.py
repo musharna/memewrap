@@ -9,68 +9,215 @@ the output looks the same either way.
 
 from __future__ import annotations
 
-from contextlib import suppress
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
 from conftest import PLANTED_MOTIF, make_corpus, requires_meme, write_fasta
-from memewrap import MemeToolNotFound, StremeError, run_streme
+from memewrap import StremeError, run_streme
+
+# --------------------------------------------------------------------------
+# STREME mocked at subprocess.run
+# --------------------------------------------------------------------------
+#
+# The real-execution tests at the bottom are the ones that say the wrapper
+# works, and they skip where MEME is absent. The nightly mutation job is such a
+# place: with nothing reaching past find_tool, 92 of run_streme's 117 mutants
+# survived (issue #15). The tests above the real ones pin what the WRAPPER
+# decides -- the exact argv, where the output lands, each exception and its
+# whole message -- with or without the binaries. The argv they pin meets the
+# real binary in test_streme_receives_the_command_line_the_mocked_tests_pin.
+
+_REAL_RUN = subprocess.run
+
+# The stand-in for STREME: prints the stdout and stderr it is handed, exits with
+# the status it is handed.
+_STUB = (
+    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
+    "sys.exit(int(sys.argv[3]))"
+)
+
+# The opening lines of <oc>/streme.txt from STREME 5.5.9 (`--nmotifs 1` on the
+# conftest corpus). The wrapper does not read the file; tests check that the
+# path it returns is the file this run wrote.
+REAL_STREME_TXT = (
+    "*" * 80 + "\n"
+    "STREME - Sensitive, Thorough, Rapid, Enriched Motif Elicitation\n"
+    + "*"
+    * 80
+    + "\n"
+    "MEME version 5.5.9 (Release date: Fri Nov 21 15:33:51 2025 -0800)\n"
+)
+
+# STREME 5.5.9's whole stderr for a primary FASTA holding a non-DNA letter:
+# exit 1, and <oc>/streme.txt truncated to 0 bytes.
+STREME_BAD_LETTER = (
+    "ERROR: unknown letter 'o' in sequence 1 of FASTA file.\n"
+    "ERROR: There was a problem reading the primary sequence file 'bad.fa'.\n"
+)
+# 2001 characters once stripped. A StremeError carries the LAST 2000 -- the end
+# is where STREME says what went wrong -- so of these only the leading "#" is
+# dropped.
+LONG_STDERR = "\n#" + "." * (1999 - len(STREME_BAD_LETTER.strip())) + "\n"
+LONG_STDERR += STREME_BAD_LETTER + "\n"
+STDERR_TAIL = LONG_STDERR.strip()[1:]
+assert len(LONG_STDERR.strip()) == 2001 and len(STDERR_TAIL) == 2000
+
+
+@dataclass
+class FakeStreme:
+    """`subprocess.run` for run_streme: records each argv, answers as STREME would.
+
+    The call's own keyword arguments go to the REAL subprocess.run, around a
+    stub process. So capture_output, text and check keep their real meaning:
+    drop one and the wrapper gets None, bytes or CalledProcessError, exactly as
+    it would from STREME -- the fake does not have to believe anything about
+    them.
+    """
+
+    exe: Path
+    # What STREME writes to <oc>/streme.txt; None leaves the directory alone,
+    # as STREME 5.5.9 does for `--text`, `--o elsewhere`, and an option it
+    # rejects. By default, a successful run.
+    streme_txt: str | None = REAL_STREME_TXT
+    stdout: str = ""
+    stderr: str = ""
+    returncode: int = 0
+    argvs: list[list[str]] = field(default_factory=list)
+
+    def run(self, cmd, **kwargs):
+        argv = list(cmd)
+        self.argvs.append(argv)
+        if self.streme_txt is not None:
+            oc = Path(argv[argv.index("--oc") + 1])
+            (oc / "streme.txt").write_text(self.streme_txt)
+        stub = [sys.executable, "-I", "-S", "-c", _STUB]
+        stub += [self.stdout, self.stderr, str(self.returncode)]
+        return _REAL_RUN(stub, **kwargs)
+
+    def fail(self, stderr: str, streme_txt: str | None = "") -> None:
+        """Answer the next calls as a STREME that exits 1. By default it leaves
+        <oc>/streme.txt at 0 bytes, as 5.5.9 does for a bad sequence letter."""
+        self.streme_txt, self.stderr, self.returncode = streme_txt, stderr, 1
+
+    def succeed(self) -> None:
+        self.streme_txt, self.stderr, self.returncode = REAL_STREME_TXT, "", 0
+
+
+@pytest.fixture
+def fake_streme(tmp_path, monkeypatch):
+    bindir = tmp_path / "meme_bin"
+    bindir.mkdir()
+    exe = bindir / "streme"
+    # An executable file, so the real find_tool resolves it through meme_bin=.
+    # It exits 99 if anything ever runs it: a patch that did not bind fails loud.
+    exe.write_text(
+        "#!/bin/sh\necho 'stub streme ran: subprocess.run is not patched' >&2\n"
+        "exit 99\n"
+    )
+    exe.chmod(0o755)
+    fake = FakeStreme(exe)
+    monkeypatch.setattr(subprocess, "run", fake.run)
+    return fake
+
+
+def _argv(fake: FakeStreme, *args) -> list[str]:
+    """The argv run_streme must hand to subprocess.run: the resolved streme, then args."""
+    return [str(fake.exe), *(str(a) for a in args)]
+
+
+def _fastas(tmp_path):
+    """A primary and a control FASTA. They have to exist; the fake reads neither."""
+    return (
+        write_fasta(tmp_path / "p.fa", [("a", "ACGT" * 20)]),
+        write_fasta(tmp_path / "c.fa", [("b", "TGCA" * 20)]),
+    )
+
+
+def _flags(minw=8, maxw=15):
+    return ["--minw", minw, "--maxw", maxw]
 
 
 # --------------------------------------------------------------------------
-# Argument validation -- no binary needed
+# Argument validation
 # --------------------------------------------------------------------------
 
-
-def test_nmotifs_and_thresh_cannot_both_be_given(tmp_path):
-    p = write_fasta(tmp_path / "p.fa", [("a", "ACGT" * 20)])
-    c = write_fasta(tmp_path / "c.fa", [("b", "TGCA" * 20)])
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        run_streme(p, c, tmp_path / "out", nmotifs=5, thresh=0.05)
-
-
-def test_either_one_alone_is_accepted(tmp_path):
-    """Positive control for the test above: a function that rejected BOTH
-    arguments unconditionally would satisfy it."""
-    p = write_fasta(tmp_path / "p.fa", [("a", "ACGT" * 20)])
-    c = write_fasta(tmp_path / "c.fa", [("b", "TGCA" * 20)])
-    for kwargs in ({"nmotifs": 5}, {"thresh": 0.05}):
-        # Getting as far as launching STREME -- which then objects to this
-        # two-sequence fixture -- is the outcome being checked for: it means
-        # validation let the call through. A ValueError is NOT suppressed, so a
-        # regression that refused either argument alone fails the test here.
-        with suppress(StremeError, MemeToolNotFound):
-            run_streme(p, c, tmp_path / "out", **kwargs)
+BOTH_GIVEN = (
+    "nmotifs and thresh are mutually exclusive: STREME's --nmotifs "
+    "overrides --thresh when > 0, so passing both makes thresh inert "
+    "and the run stops at a fixed count regardless of significance. "
+    "Pass one."
+)
 
 
-def test_a_missing_primary_fasta_is_named(tmp_path):
-    c = write_fasta(tmp_path / "c.fa", [("b", "TGCA" * 20)])
-    with pytest.raises(FileNotFoundError, match="primary"):
-        run_streme(tmp_path / "absent.fa", c, tmp_path / "out")
+def test_nmotifs_and_thresh_cannot_both_be_given(tmp_path, fake_streme):
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        run_streme(p, c, out, nmotifs=5, thresh=0.05, meme_bin=fake_streme.exe.parent)
+    assert str(e.value) == BOTH_GIVEN
+    assert fake_streme.argvs == []
+
+    # Positive control: a function that refused BOTH arguments unconditionally
+    # would satisfy the assertion above. Each alone reaches STREME, as itself.
+    base = _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(), "--dna")
+    for kwargs, flags in (
+        ({"nmotifs": 5}, ["--nmotifs", "5"]),
+        ({"thresh": 0.05}, ["--thresh", "0.05"]),
+    ):
+        got = run_streme(p, c, out, meme_bin=fake_streme.exe.parent, **kwargs)
+        assert got == out / "streme.txt"
+        assert fake_streme.argvs.pop() == base + flags
 
 
-def test_a_missing_control_fasta_is_named(tmp_path):
-    p = write_fasta(tmp_path / "p.fa", [("a", "ACGT" * 20)])
-    with pytest.raises(FileNotFoundError, match="control"):
-        run_streme(p, tmp_path / "absent.fa", tmp_path / "out")
+def test_each_missing_fasta_is_named(tmp_path, fake_streme):
+    p, c = _fastas(tmp_path)
+    absent = tmp_path / "absent.fa"
+    bindir = fake_streme.exe.parent
+    with pytest.raises(FileNotFoundError) as e:
+        run_streme(absent, c, tmp_path / "out", meme_bin=bindir)
+    assert str(e.value) == f"primary FASTA does not exist: {absent}"
+    with pytest.raises(FileNotFoundError) as e:
+        run_streme(p, absent, tmp_path / "out", meme_bin=bindir)
+    assert str(e.value) == f"control FASTA does not exist: {absent}"
+    assert fake_streme.argvs == []
+
+    # Positive control: both present (and given as str), the run goes ahead.
+    out = run_streme(str(p), str(c), tmp_path / "out", meme_bin=bindir)
+    assert out.read_text() == REAL_STREME_TXT
+    assert len(fake_streme.argvs) == 1
 
 
 @pytest.mark.parametrize(
-    "kwargs, match",
+    "kwargs, message, boundary",
     [
-        ({"minw": 2}, "minw"),
-        ({"minw": 10, "maxw": 8}, "maxw"),
-        ({"nmotifs": 0}, "nmotifs"),
-        ({"nmotifs": -1}, "nmotifs"),
+        # Each refusal sits next to the nearest value that must be accepted.
+        ({"minw": 2}, "minw must be >= 3 (STREME's floor), got 2", {"minw": 3}),
+        (
+            {"minw": 10, "maxw": 9},
+            "maxw (9) is below minw (10)",
+            {"minw": 10, "maxw": 10},
+        ),
+        ({"nmotifs": 0}, "nmotifs must be positive, got 0", {"nmotifs": 1}),
+        ({"nmotifs": -1}, "nmotifs must be positive, got -1", {"nmotifs": 1}),
     ],
 )
 def test_invalid_widths_and_counts_are_refused_before_launching(
-    tmp_path, kwargs, match
+    tmp_path, fake_streme, kwargs, message, boundary
 ):
-    p = write_fasta(tmp_path / "p.fa", [("a", "ACGT" * 20)])
-    c = write_fasta(tmp_path / "c.fa", [("b", "TGCA" * 20)])
-    with pytest.raises(ValueError, match=match):
-        run_streme(p, c, tmp_path / "out", **kwargs)
+    p, c = _fastas(tmp_path)
+    bindir = fake_streme.exe.parent
+    with pytest.raises(ValueError) as e:
+        run_streme(p, c, tmp_path / "out", meme_bin=bindir, **kwargs)
+    assert str(e.value) == message
+    assert fake_streme.argvs == []
+
+    out = run_streme(p, c, tmp_path / "out", meme_bin=bindir, **boundary)
+    assert out == tmp_path / "out" / "streme.txt"
+    assert len(fake_streme.argvs) == 1
 
 
 # --------------------------------------------------------------------------
