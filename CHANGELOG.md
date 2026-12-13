@@ -23,6 +23,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   exceptions and their messages are unchanged; a failed run's partial stdout is no
   longer kept, and an earlier table at the output path is removed even if the new run
   fails.
+- **`run_streme` no longer returns an earlier run's `streme.txt` as this run's.** When
+  STREME exits 0 without writing to `--oc` (`--text` or `--o` in `extra`), a
+  `streme.txt` left in `outdir` by an earlier run passed the wrapper's "STREME wrote
+  its output" check and was returned, carrying the earlier run's motifs and command
+  line. On a failed rerun, that earlier file (or the 0-byte one STREME leaves for a bad
+  sequence) stayed at the output path. `run_streme` now removes `<outdir>/streme.txt`
+  before STREME starts and again after a non-zero exit, so such a run raises
+  `StremeError` ("exited 0 but wrote no streme.txt") and a failed run leaves no
+  `streme.txt`. Seen on bioconda MEME 5.5.9. Behaviour change: an earlier run's
+  `streme.txt` in `outdir` is deleted when a new run starts, even if the new run then
+  fails; STREME's other files there are not touched. Messages are unchanged.
 
 - **`run_sea` no longer leaves a `sea.tsv` behind when it raises.** In text mode, when
   SEA exited 0 without printing a table (`--version` in `extra` does this), `run_sea`

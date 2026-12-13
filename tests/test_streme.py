@@ -308,6 +308,51 @@ def test_exit_zero_without_streme_txt_is_an_error_not_a_result(tmp_path, fake_st
     )
 
 
+def test_a_failed_run_leaves_no_streme_txt_not_even_an_earlier_runs(
+    tmp_path, fake_streme
+):
+    """A caller that catches StremeError and later reads <outdir>/streme.txt
+    must not read an earlier run's motifs, or a 0-byte file, as this run's."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+    # STREME 5.5.9 leaves --oc alone when it rejects an option (`--maxw 31`),
+    # and truncates streme.txt to 0 bytes for a bad sequence letter.
+    for left_by_streme in (None, ""):
+        fake_streme.fail(STREME_BAD_LETTER, streme_txt=left_by_streme)
+        with pytest.raises(StremeError, match=r"^streme exited 1\n"):
+            run_streme(p, c, out, meme_bin=bindir)
+        assert sorted(out.iterdir()) == []
+
+    fake_streme.succeed()
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+
+def test_exit_zero_over_an_earlier_run_is_an_error_not_the_earlier_result(
+    tmp_path, fake_streme
+):
+    """STREME 5.5.9 with `--text` in `extra` exits 0 and leaves --oc alone. The
+    earlier run's streme.txt there is not this run's result."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, nmotifs=1, meme_bin=bindir) == out / "streme.txt"
+
+    fake_streme.streme_txt = None
+    fake_streme.stdout = REAL_STREME_TXT
+    with pytest.raises(StremeError) as e:
+        run_streme(p, c, out, thresh=0.05, extra=["--text"], meme_bin=bindir)
+    assert str(e.value) == (
+        f"streme exited 0 but wrote no streme.txt in {out} (contents: [])"
+    )
+    assert sorted(out.iterdir()) == []
+
+    fake_streme.succeed()
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+
 # --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
@@ -398,3 +443,31 @@ def test_streme_receives_the_command_line_the_mocked_tests_pin(
     revcomp = PLANTED_MOTIF[::-1].translate(str.maketrans("ACGT", "TGCA"))
     motifs = [ln for ln in got.read_text().splitlines() if ln.startswith("MOTIF")]
     assert motifs and (PLANTED_MOTIF in motifs[0] or revcomp in motifs[0])
+
+
+@requires_meme
+@pytest.mark.meme
+def test_a_real_streme_run_that_raises_leaves_no_streme_txt_over_a_good_one(
+    tmp_path, primary_fasta, control_fasta
+):
+    """The three ways STREME 5.5.9 was seen to end without writing this run's
+    streme.txt, each over a good run's: `--text` (exit 0, --oc untouched),
+    `--maxw 31` (exit 1, --oc untouched), a non-DNA letter (exit 1, streme.txt
+    truncated to 0 bytes). Each raises and leaves no streme.txt; a good run
+    after them writes its own."""
+    out = tmp_path / "o"
+    good = run_streme(primary_fasta, control_fasta, out, nmotifs=1, minw=6, maxw=10)
+    assert "--nmotifs 1" in _command_line(good)
+
+    bad = write_fasta(tmp_path / "bad.fa", [("a", "not-a-sequence!!")])
+    for primary, kwargs in (
+        (primary_fasta, {"maxw": 10, "extra": ["--text"]}),
+        (primary_fasta, {"maxw": 31}),
+        (bad, {"maxw": 10}),
+    ):
+        with pytest.raises(StremeError, match=r"^streme exited "):
+            run_streme(primary, control_fasta, out, thresh=0.05, minw=6, **kwargs)
+        assert not (out / "streme.txt").exists(), kwargs
+
+    again = run_streme(primary_fasta, control_fasta, out, thresh=0.05, minw=6, maxw=10)
+    assert "--thresh 0.05" in _command_line(again)

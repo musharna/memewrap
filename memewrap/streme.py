@@ -85,7 +85,13 @@ def run_streme(
 
     Raises:
         ValueError: both `nmotifs` and `thresh` given, or a width bound is invalid.
-        StremeError: STREME exited non-zero.
+        StremeError: STREME exited non-zero, or exited 0 without writing
+            `<outdir>/streme.txt`.
+
+    Once STREME is launched, a run that raises leaves no `streme.txt` in
+    `outdir`, not even an earlier run's: it is removed before STREME starts.
+    STREME's other outputs there (HTML, XML, TSV) are its own and are not
+    touched. Arguments refused before launch leave `outdir` as it was.
     """
     if nmotifs is not None and thresh is not None:
         raise ValueError(
@@ -135,8 +141,19 @@ def run_streme(
     if extra:
         cmd += list(extra)
 
+    # The postcondition below can only tell "STREME wrote streme.txt" from "a
+    # streme.txt is there" if none is there to begin with. STREME 5.5.9 leaves
+    # --oc untouched when it exits 0 with `--text` or `--o` in `extra`, and when
+    # it rejects an option, so an earlier run's file would come back as this
+    # run's result, or sit at the output path after a failure.
+    out = outdir / "streme.txt"
+    out.unlink(missing_ok=True)
+
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
+        # For a bad sequence STREME has already truncated streme.txt to 0 bytes,
+        # which reads as "no motifs found".
+        out.unlink(missing_ok=True)
         # The source used check=True. CalledProcessError's message is just the
         # command and the exit code -- STREME's actual complaint ("sequences too
         # short", "alphabet mismatch") sits in .stderr and never gets printed,
@@ -147,7 +164,6 @@ def run_streme(
             f"  stderr: {proc.stderr.strip()[-2000:]}"
         )
 
-    out = outdir / "streme.txt"
     if not out.is_file():
         # Exit 0 with no output file. Postcondition, not paranoia: the caller's
         # next step parses this path, and a missing file there surfaces as a
