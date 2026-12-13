@@ -451,6 +451,36 @@ def test_a_zero_exit_without_a_table_is_an_error(tmp_path, fake_tomtom):
     assert run_tomtom(q, t, out, meme_bin=bindir) == out / "tomtom.tsv"
 
 
+def test_a_run_that_raises_leaves_no_table_in_outdir(tmp_path, fake_tomtom):
+    """Between two good runs into one outdir, as a permutation test reruns. An
+    earlier run's tomtom.tsv left there after a failure reads as this run's
+    matches -- and it would answer run_tomtom's own "wrote no tomtom.tsv" check
+    for a run that wrote none."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir = fake_tomtom.exe.parent
+    out = tmp_path / "out"
+    assert run_tomtom(q, t, out, meme_bin=bindir).read_text() == REAL_TT_SELF_TSV
+
+    fake_tomtom.table, fake_tomtom.returncode = None, 1
+    fake_tomtom.stderr = _tt_fail_stderr(str(q))
+    with pytest.raises(TomtomError, match=r"^tomtom exited 1\n"):
+        run_tomtom(q, t, out, meme_bin=bindir)
+    assert sorted(p.name for p in out.iterdir()) == []
+
+    # A good run puts a table back; then one that exits 0 and writes none.
+    fake_tomtom.table, fake_tomtom.returncode, fake_tomtom.stderr = (
+        REAL_TT_MULTI_TSV,
+        0,
+        "",
+    )
+    assert run_tomtom(q, t, out, meme_bin=bindir).read_text() == REAL_TT_MULTI_TSV
+    fake_tomtom.table = None
+    with pytest.raises(TomtomError) as e:
+        run_tomtom(q, t, out, meme_bin=bindir)
+    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert sorted(p.name for p in out.iterdir()) == []
+
+
 def test_missing_inputs_are_refused_before_tomtom_is_looked_up(tmp_path, fake_tomtom):
     """No meme_bin= and an empty PATH: had any refusal waited for find_tool, it
     would be MemeToolNotFound. Nothing is created and nothing is run."""
@@ -542,3 +572,9 @@ def test_tomtom_receives_the_command_line_the_mocked_tests_pin(
     cmd = " ".join(argvs[-1])
     stderr = _tt_fail_stderr(str(fa)).strip()
     assert str(e.value) == f"tomtom exited 1\n  command: {cmd}\n  stderr: {stderr}"
+
+    # Into the directory of the good run above: TOMTOM itself leaves that
+    # run's files there; the table is not left to read as this run's.
+    with pytest.raises(TomtomError, match=r"^tomtom exited 1\n"):
+        run_tomtom(fa, motif_db, out)
+    assert sorted(p.name for p in out.iterdir()) == ["tomtom.html", "tomtom.xml"]
