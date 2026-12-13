@@ -264,6 +264,51 @@ def test_every_option_reaches_the_command_line_once_and_in_order(tmp_path, fake_
 
 
 # --------------------------------------------------------------------------
+# The failure contract
+# --------------------------------------------------------------------------
+
+
+def test_a_failed_run_raises_with_the_command_and_stderr_tail(tmp_path, fake_streme):
+    """The source used check=True, whose message is the command and exit code
+    only -- STREME's actual complaint never reaches the reader."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, meme_bin=bindir) == out / "streme.txt"
+
+    fake_streme.fail(LONG_STDERR)
+    with pytest.raises(StremeError) as e:
+        run_streme(p, c, out, meme_bin=bindir)
+    argv = _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(), "--dna")
+    assert fake_streme.argvs == [argv, argv]
+    assert str(e.value) == (
+        f"streme exited 1\n  command: {' '.join(argv)}\n  stderr: {STDERR_TAIL}"
+    )
+
+
+def test_exit_zero_without_streme_txt_is_an_error_not_a_result(tmp_path, fake_streme):
+    """STREME 5.5.9 exits 0 and writes nothing under --oc when `extra` carries
+    `--text` (the motifs go to stdout) or `--o elsewhere`."""
+    p, c = _fastas(tmp_path)
+    bindir = fake_streme.exe.parent
+    good = run_streme(p, c, tmp_path / "good", meme_bin=bindir)
+    assert good.read_text() == REAL_STREME_TXT
+
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("sites.tsv", "notes.txt"):
+        (out / name).write_text("")
+    fake_streme.streme_txt = None
+    fake_streme.stdout = REAL_STREME_TXT
+    with pytest.raises(StremeError) as e:
+        run_streme(p, c, out, extra=["--text"], meme_bin=bindir)
+    assert str(e.value) == (
+        f"streme exited 0 but wrote no streme.txt in {out} "
+        "(contents: ['notes.txt', 'sites.tsv'])"
+    )
+
+
+# --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
 
