@@ -1,0 +1,18 @@
+# Benchmark-only environment. Not used by the package or its tests.
+#   micromamba create -f bench/environment.yml -p .bench-env
+#   .bench-env/bin/python bench/run_bench.py
+# Versions are those the published table was measured with.
+name: memewrap-bench
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - meme=5.5.9
+  - pytorch=2.*=cpu*   # pystreme; CPU build (no GPU in the bench host)
+  - scipy
+  - numba
+  - pyfaidx
+  - pip
+  - pip:
+      - -r requirements.txt

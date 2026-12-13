@@ -1,0 +1,505 @@
+{
+ "tasks": {
+  "fimo_planted": {
+   "MEME fimo CLI (reference)": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 0
+   },
+   "memewrap run_fimo": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 186
+   },
+   "memewrap run_fimo(text=True)": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 0
+   },
+   "memewrap run_fimo_parallel(4)": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 0
+   },
+   "pymemesuite": {
+    "hits": 192,
+    "true": 186,
+    "extra": 6,
+    "missed": 0,
+    "qvalues": 192
+   },
+   "memelite": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 0
+   },
+   "lightmotif": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 0
+   },
+   "ToolUniverse MEMETool": {
+    "hits": 186,
+    "true": 186,
+    "extra": 0,
+    "missed": 0,
+    "qvalues": 186
+   }
+  },
+  "fimo_nohit": {
+   "MEME fimo CLI (reference)": {
+    "hits": 0
+   },
+   "memewrap run_fimo": {
+    "hits": 0
+   },
+   "memewrap run_fimo(text=True)": {
+    "hits": 0
+   },
+   "memewrap run_fimo_parallel(4)": {
+    "hits": 0
+   },
+   "pymemesuite": {
+    "hits": 0
+   },
+   "memelite": {
+    "hits": 0
+   },
+   "lightmotif": {
+    "hits": 0
+   },
+   "ToolUniverse MEMETool": {
+    "hits": 0
+   }
+  },
+  "fimo_missing_fasta": {
+   "MEME fimo CLI (reference)": {
+    "raised": "CalledProcessError",
+    "hits": null
+   },
+   "memewrap run_fimo": {
+    "raised": "FileNotFoundError",
+    "hits": null
+   },
+   "memewrap run_fimo(text=True)": {
+    "raised": "FileNotFoundError",
+    "hits": null
+   },
+   "memewrap run_fimo_parallel(4)": {
+    "raised": "FileNotFoundError",
+    "hits": null
+   },
+   "memelite": {
+    "raised": "FastaNotFoundError",
+    "hits": null
+   }
+  },
+  "fimo_public": {
+   "MEME fimo CLI (reference)": {
+    "hits": 11004,
+    "jaccard_default": 1.0,
+    "median_dlog10p_default": 0.0,
+    "only_tool": 0,
+    "only_ref": 0,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.6706138231029483,
+    "median_dlog10p_uniform": 0.1739395066015555
+   },
+   "memewrap run_fimo": {
+    "hits": 11004,
+    "jaccard_default": 1.0,
+    "median_dlog10p_default": 0.0,
+    "only_tool": 0,
+    "only_ref": 0,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.6706138231029483,
+    "median_dlog10p_uniform": 0.1739395066015555
+   },
+   "memewrap run_fimo(text=True)": {
+    "hits": 11004,
+    "jaccard_default": 1.0,
+    "median_dlog10p_default": 0.0,
+    "only_tool": 0,
+    "only_ref": 0,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.6706138231029483,
+    "median_dlog10p_uniform": 0.1739395066015555
+   },
+   "memewrap run_fimo_parallel(4)": {
+    "hits": 11004,
+    "jaccard_default": 1.0,
+    "median_dlog10p_default": 0.0,
+    "only_tool": 0,
+    "only_ref": 0,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.6706138231029483,
+    "median_dlog10p_uniform": 0.1739395066015555
+   },
+   "pymemesuite": {
+    "hits": 11021,
+    "jaccard_default": 0.935072922157793,
+    "median_dlog10p_default": 0.022697533588939292,
+    "only_tool": 378,
+    "only_ref": 361,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.6569010936377425,
+    "median_dlog10p_uniform": 0.17897133885009087
+   },
+   "memelite": {
+    "hits": 385795,
+    "jaccard_default": 0.02064706306009692,
+    "median_dlog10p_default": 0.17942141693739805,
+    "only_tool": 377768,
+    "only_ref": 2977,
+    "only_tool_on_N": 376041,
+    "jaccard_uniform": 0.02361511885198173,
+    "median_dlog10p_uniform": 0.025157577281048997
+   },
+   "lightmotif": {
+    "hits": 10377,
+    "jaccard_default": 0.6376378676470589,
+    "median_dlog10p_default": 0.176598642370393,
+    "only_tool": 2052,
+    "only_ref": 2679,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 0.92,
+    "median_dlog10p_uniform": 0.00167648143152838
+   },
+   "ToolUniverse MEMETool": {
+    "hits": 9735,
+    "jaccard_default": 0.6706138231029483,
+    "median_dlog10p_default": 0.17393950660155555,
+    "only_tool": 1410,
+    "only_ref": 2679,
+    "only_tool_on_N": 0,
+    "jaccard_uniform": 1.0,
+    "median_dlog10p_uniform": 0.0
+   }
+  },
+  "tomtom": {
+   "MEME tomtom CLI (reference)": {
+    "top1_correct": 31,
+    "queries": 31,
+    "pairs": 43524,
+    "spearman_vs_ref": 1.0,
+    "median_dlog10p": 0.0
+   },
+   "memewrap run_tomtom": {
+    "top1_correct": 31,
+    "queries": 31,
+    "pairs": 43524,
+    "spearman_vs_ref": 1.0,
+    "median_dlog10p": 0.0
+   },
+   "memelite": {
+    "top1_correct": 31,
+    "queries": 31,
+    "pairs": 43524,
+    "spearman_vs_ref": 0.9996952777279928,
+    "median_dlog10p": 0.004785019026408904
+   },
+   "ToolUniverse MEMETool": {
+    "top1_correct": 28,
+    "queries": 31,
+    "pairs": 593,
+    "spearman_vs_ref": 0.7409659501258928,
+    "median_dlog10p": 0.8486643777335017
+   }
+  },
+  "discover_planted": {
+   "memewrap run_streme": {
+    "motifs": 4,
+    "significant": 1,
+    "first_true_rank": 1,
+    "significant_unmatched": 0
+   },
+   "pystreme, shared control": {
+    "motifs": 1,
+    "significant": 1,
+    "first_true_rank": 1,
+    "significant_unmatched": 0
+   },
+   "ToolUniverse MEMETool (MEME, takes no control)": {
+    "motifs": 3,
+    "significant": 1,
+    "first_true_rank": 1,
+    "significant_unmatched": 0
+   }
+  },
+  "enrich_planted": {
+   "memewrap run_sea": {
+    "planted_vs_control": [
+     1.08e-76,
+     2.16e-76,
+     1
+    ],
+    "decoy_vs_control": [
+     0.989,
+     0.989,
+     2
+    ],
+    "planted_vs_planted_control": [
+     0.14,
+     0.28,
+     1
+    ],
+    "decoy_vs_planted_control": [
+     0.977,
+     0.977,
+     2
+    ]
+   },
+   "memewrap run_ame": {
+    "planted_vs_control": [
+     4.37e-97,
+     8.08e-95,
+     1
+    ],
+    "decoy_vs_control": [
+     1.0,
+     1.0,
+     2
+    ],
+    "planted_vs_planted_control": [
+     0.00807,
+     0.946,
+     1
+    ],
+    "decoy_vs_planted_control": [
+     1.0,
+     1.0,
+     2
+    ]
+   },
+   "pystreme enrichment, shared control": {
+    "planted_vs_control": [
+     3.048319036303144e-98,
+     3.048319036303144e-98,
+     1
+    ],
+    "decoy_vs_control": [
+     0.3125383921783965,
+     0.3125383921783965,
+     2
+    ],
+    "planted_vs_planted_control": [
+     0.005940762627885314,
+     0.005940762627885314,
+     1
+    ],
+    "decoy_vs_planted_control": [
+     0.015042029075494583,
+     0.015042029075494583,
+     2
+    ]
+   }
+  },
+  "enrich_public": {
+   "memewrap run_sea": {
+    "reported": 258,
+    "significant": 258,
+    "first_klf_sp_rank": 1,
+    "klf_sp_in_top10": 6,
+    "top3": [
+     "MA0493.1 Klf1",
+     "MA0599.1 KLF5",
+     "MA1107.1 KLF9"
+    ]
+   },
+   "memewrap run_ame": {
+    "reported": 166,
+    "significant": 166,
+    "first_klf_sp_rank": 1,
+    "klf_sp_in_top10": 6,
+    "top3": [
+     "MA0493.1 Klf1",
+     "MA1107.1 KLF9",
+     "MA0599.1 KLF5"
+    ]
+   },
+   "pystreme enrichment, shared control": {
+    "reported": 1404,
+    "significant": 1404,
+    "first_klf_sp_rank": 1,
+    "klf_sp_in_top10": 9,
+    "top3": [
+     "MA0493.1 Klf1",
+     "MA0599.1 KLF5",
+     "MA1107.1 KLF9"
+    ]
+   },
+   "pystreme enrichment, its default control": {
+    "reported": 1404,
+    "significant": 980,
+    "first_klf_sp_rank": 1,
+    "klf_sp_in_top10": 7,
+    "top3": [
+     "MA0493.1 Klf1",
+     "MA0599.1 KLF5",
+     "MA0742.1 Klf12"
+    ]
+   }
+  },
+  "discover_public": {
+   "memewrap run_streme": {
+    "motifs": 13,
+    "significant": 10,
+    "first_true_rank": 1,
+    "significant_unmatched": 7
+   },
+   "pystreme, shared control": {
+    "motifs": 9,
+    "significant": 9,
+    "first_true_rank": 1,
+    "significant_unmatched": 7
+   },
+   "pystreme, its default control": {
+    "motifs": 4,
+    "significant": 4,
+    "first_true_rank": 1,
+    "significant_unmatched": 3
+   }
+  }
+ },
+ "speed": {
+  "fimo": {
+   "MEME fimo CLI (reference)": {
+    "cold_s": 10.566586039999947,
+    "warm_s": 10.588967851000007,
+    "runs": 3
+   },
+   "memewrap run_fimo": {
+    "cold_s": 14.569534214000214,
+    "warm_s": 14.711012182000104,
+    "runs": 3
+   },
+   "memewrap run_fimo(text=True)": {
+    "cold_s": 10.66865943799985,
+    "warm_s": 10.586069804999852,
+    "runs": 3
+   },
+   "memewrap run_fimo_parallel(4)": {
+    "cold_s": 2.737111200000072,
+    "warm_s": 2.77668651099998,
+    "runs": 3
+   },
+   "pymemesuite": {
+    "cold_s": 4.699456171999827,
+    "warm_s": 4.827339162500039,
+    "runs": 3
+   },
+   "memelite": {
+    "cold_s": 1.468612224000026,
+    "warm_s": 1.0837643589998152,
+    "runs": 3
+   },
+   "lightmotif": {
+    "cold_s": 0.4582136180001726,
+    "warm_s": 0.4393220740000743,
+    "runs": 3
+   }
+  },
+  "tomtom": {
+   "MEME tomtom CLI (reference)": {
+    "cold_s": 21.257084048999786,
+    "warm_s": 21.064960478000103,
+    "runs": 3
+   },
+   "memewrap run_tomtom": {
+    "cold_s": 24.99274775899994,
+    "warm_s": 24.535231188499893,
+    "runs": 3
+   },
+   "memelite": {
+    "cold_s": 38.9346589769998,
+    "warm_s": 0.06680977899986829,
+    "runs": 3
+   }
+  },
+  "discover_planted": {
+   "memewrap run_streme": {
+    "cold_s": 2.5999201690001428,
+    "warm_s": 2.5999201690001428,
+    "runs": 1
+   },
+   "pystreme, shared control": {
+    "cold_s": 16.779358658000092,
+    "warm_s": 16.779358658000092,
+    "runs": 1
+   }
+  },
+  "enrich": {
+   "memewrap run_sea": {
+    "cold_s": 67.85744563100025,
+    "warm_s": 68.41605826799969,
+    "runs": 2
+   },
+   "memewrap run_ame": {
+    "cold_s": 23.806058266000036,
+    "warm_s": 23.66772372100013,
+    "runs": 2
+   },
+   "pystreme enrichment, shared control": {
+    "cold_s": 46.47210599800019,
+    "warm_s": 53.79257908400041,
+    "runs": 2
+   },
+   "pystreme enrichment, its default control": {
+    "cold_s": 46.40932350100002,
+    "warm_s": 43.16861137299975,
+    "runs": 2
+   }
+  },
+  "discover": {
+   "memewrap run_streme": {
+    "cold_s": 66.49283457399997,
+    "warm_s": 66.49283457399997,
+    "runs": 1
+   },
+   "pystreme, shared control": {
+    "cold_s": 44.07048868899983,
+    "warm_s": 44.07048868899983,
+    "runs": 1
+   },
+   "pystreme, its default control": {
+    "cold_s": 16.02629282099997,
+    "warm_s": 16.02629282099997,
+    "runs": 1
+   }
+  }
+ },
+ "notes": [
+  "memewrap build_feature_matrix on the no-hit scan returns shape (1, 1), sum 0.0.",
+  "pystreme's default max_n_frac=0.2 keeps 499 of the 904 Klf1 peaks (the rest are more than 20% N); every other tool scans all of them."
+ ],
+ "tooluniverse_tomtom_command": "tomtom -oc appTOMTOM_5.5.9000001 -dist pearson -evalue -thresh 0.5 query.meme JASPAR2018_CORE_non-redundant.meme",
+ "meta": {
+  "date": "2026-12-12",
+  "host": "Linux x86_64, 4 CPUs, Python 3.12.15",
+  "meme": "5.5.9",
+  "repeats": 3,
+  "quick": false,
+  "net_attempts": 0,
+  "versions": {
+   "memewrap": "0.3.0",
+   "pymemesuite": "0.1.0a4",
+   "memelite": "0.5.0",
+   "lightmotif": "0.10.1",
+   "pystreme": "0.1.0",
+   "tooluniverse": "1.6.3",
+   "torch": "2.15.0"
+  }
+ }
+}
