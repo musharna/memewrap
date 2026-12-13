@@ -221,6 +221,49 @@ def test_invalid_widths_and_counts_are_refused_before_launching(
 
 
 # --------------------------------------------------------------------------
+# The command line
+# --------------------------------------------------------------------------
+
+
+def test_the_default_run_is_this_argv_and_returns_the_file_streme_wrote(
+    tmp_path, fake_streme
+):
+    p, c = _fastas(tmp_path)
+    # Nested and absent: STREME's --oc is handed a directory that exists.
+    out = tmp_path / "runs" / "a" / "streme"
+    got = run_streme(p, c, out, meme_bin=fake_streme.exe.parent)
+    assert fake_streme.argvs == [
+        _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(8, 15), "--dna")
+    ]
+    assert got == out / "streme.txt"
+    assert got.read_text() == REAL_STREME_TXT
+    # An outdir that already exists is reused, not refused.
+    assert run_streme(p, c, out, meme_bin=fake_streme.exe.parent) == got
+
+
+def test_every_option_reaches_the_command_line_once_and_in_order(tmp_path, fake_streme):
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "o"
+    bindir = fake_streme.exe.parent
+    # order=0, not None: a truthiness test would drop it. `extra` as a tuple:
+    # it is copied into the argv, not concatenated as given.
+    run_streme(
+        p, c, out, minw=6, maxw=10, order=0, nmotifs=1, dna=False,
+        extra=("--seed", "7"), meme_bin=bindir,
+    )  # fmt: skip
+    run_streme(
+        p, c, out, order=1, thresh=0.01, extra=["--patience", "2"], meme_bin=bindir
+    )
+    head = ["--p", p, "--n", c, "--oc", out]
+    assert fake_streme.argvs == [
+        _argv(fake_streme, *head, *_flags(6, 10), "--order", "0", "--nmotifs", "1",
+              "--seed", "7"),
+        _argv(fake_streme, *head, *_flags(), "--dna", "--order", "1", "--thresh",
+              "0.01", "--patience", "2"),
+    ]  # fmt: skip
+
+
+# --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
 
