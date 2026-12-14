@@ -60,6 +60,10 @@ def run_tomtom(
         dist: column comparison function (`ed`, `pearson`, `sandelin`, ...).
         min_overlap: minimum overlapping columns for a comparison.
         no_ssc: pass `-no-ssc` (disable small-sample correction).
+
+    A run that raises leaves no tomtom.tsv in `outdir`: one from an earlier run
+    there is removed before TOMTOM starts. TOMTOM's other outputs
+    (tomtom.html, tomtom.xml) are left as they are.
     """
     query = Path(query)
     if not query.is_file():
@@ -76,6 +80,7 @@ def run_tomtom(
 
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
+    tsv = outdir / "tomtom.tsv"
 
     cmd = [str(find_tool("tomtom", meme_bin)), "-oc", str(outdir)]
     if no_ssc:
@@ -91,6 +96,10 @@ def run_tomtom(
         *[str(t) for t in target_list],
     ]
 
+    # A failed TOMTOM leaves -oc as it found it, so an earlier run's table
+    # would outlive this run: read as this run's matches, and answering the
+    # wrote-no-table check below for a run that wrote none.
+    tsv.unlink(missing_ok=True)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise TomtomError(
@@ -99,7 +108,6 @@ def run_tomtom(
             f"  stderr: {proc.stderr.strip()[-2000:]}"
         )
 
-    tsv = outdir / "tomtom.tsv"
     if not tsv.is_file():
         raise TomtomError(f"tomtom exited 0 but wrote no tomtom.tsv in {outdir}")
     return tsv
