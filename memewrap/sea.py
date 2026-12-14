@@ -54,6 +54,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ._table import read_meme_table
 from .tools import find_tool
 
 __all__ = ["SeaError", "SEA_DTYPES", "run_sea", "read_sea"]
@@ -228,8 +229,12 @@ def read_enrichment_tsv(
     """
     # dtype= at read time, not astype afterwards: inference would already have
     # turned a motif ID of "007" into 7, and has nothing to infer from on a
-    # header-only table (every column comes back `object`).
-    df = pd.read_csv(tsv, sep="\t", comment="#", dtype={**(optional or {}), **dtypes})
+    # header-only table (every column comes back `object`). The string columns
+    # (motif IDs, and the motif file's path) are read verbatim, `#`, `"` and
+    # `NA` included -- see memewrap._table.
+    declared = {**(optional or {}), **dtypes}
+    text = frozenset(c for c, t in declared.items() if t == "string")
+    df = read_meme_table(tsv, text, declared)
     missing = [c for c in dtypes if c not in df.columns]
     if missing:
         raise ValueError(

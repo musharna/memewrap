@@ -30,9 +30,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from ._table import read_meme_table
 from .tools import find_tool
 
 __all__ = ["TomtomError", "run_tomtom", "match_count"]
+
+# Motif IDs, copied from the MOTIF lines of the query and target files.
+_TOMTOM_TEXT_COLUMNS = frozenset({"Query_ID", "Target_ID"})
 
 
 class TomtomError(RuntimeError):
@@ -60,6 +64,10 @@ def run_tomtom(
         dist: column comparison function (`ed`, `pearson`, `sandelin`, ...).
         min_overlap: minimum overlapping columns for a comparison.
         no_ssc: pass `-no-ssc` (disable small-sample correction).
+
+    A run that raises leaves no tomtom.tsv in `outdir`: one from an earlier run
+    there is removed before TOMTOM starts. TOMTOM's other outputs
+    (tomtom.html, tomtom.xml) are left as they are.
     """
     query = Path(query)
     if not query.is_file():
@@ -76,6 +84,7 @@ def run_tomtom(
 
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
+    tsv = outdir / "tomtom.tsv"
 
     cmd = [str(find_tool("tomtom", meme_bin)), "-oc", str(outdir)]
     if no_ssc:
@@ -91,6 +100,10 @@ def run_tomtom(
         *[str(t) for t in target_list],
     ]
 
+    # A failed TOMTOM leaves -oc as it found it, so an earlier run's table
+    # would outlive this run: read as this run's matches, and answering the
+    # wrote-no-table check below for a run that wrote none.
+    tsv.unlink(missing_ok=True)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise TomtomError(
@@ -99,7 +112,6 @@ def run_tomtom(
             f"  stderr: {proc.stderr.strip()[-2000:]}"
         )
 
-    tsv = outdir / "tomtom.tsv"
     if not tsv.is_file():
         raise TomtomError(f"tomtom exited 0 but wrote no tomtom.tsv in {outdir}")
     return tsv
@@ -116,15 +128,17 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
         # Tomtom (Motif Comparison Tool): Version 5.5.9 ...
         # The format of this file is described at ...
 
-    `comment='#'` drops the hash lines and pandas' default `skip_blank_lines`
-    drops the separator, so this is a plain read. The source additionally called
+    The hash lines are dropped by line and pandas' default `skip_blank_lines`
+    drops the separator. `Query_ID` and `Target_ID` are read as the text TOMTOM
+    printed: a motif named `1`, `NA` or `MA#1` keeps that name (see
+    `memewrap._table` for what pandas' defaults made of each). The source additionally called
     `dropna(subset=["Query_ID"])` to clear a phantom NaN row; mutation testing
     showed that removing it changes nothing on real output, so it is not carried
     over. `test_the_trailing_comment_block_is_dropped` still asserts the
     phantom row is absent -- the behaviour is what matters, and pandas' handling
     of it is a dependency detail that could change.
     """
-    return pd.read_csv(tsv, sep="\t", comment="#")
+    return read_meme_table(tsv, _TOMTOM_TEXT_COLUMNS)
 
 
 def match_count(

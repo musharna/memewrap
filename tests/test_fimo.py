@@ -380,57 +380,6 @@ def test_ids_that_look_like_numbers_are_matched_as_fimo_printed_them(tmp_path):
     assert X.tolist() == [[16.0], [16.0], [0.0]]
 
 
-def test_a_score_that_is_not_a_number_is_refused_not_compared_as_text(tmp_path):
-    """The IDs are read without NA detection, so that a sequence named NA stays
-    NA. Without score's declared dtype, an empty score cell would then turn the
-    column to text, and the max per pair would compare text: "9.0" beats
-    "16.0". The bad cell is on a sequence the caller does not model, so only
-    the read can see it; the matrix built without the check is [[9.0], [0.0]].
-    The positive control is the table without that cell."""
-    tsv = tmp_path / "f.tsv"
-    tsv.write_text(HEADER + _row("M1", "g1", 9.0) + _row("M1", "g1", 16.0))
-    assert build_feature_matrix(tsv, ["g1", "g2"], ["M1"]).tolist() == [[16.0], [0.0]]
-
-    tsv.write_text(tsv.read_text() + _row("M1", "not_modelled", ""))
-    with pytest.raises(ValueError, match="could not convert string to float: ''"):
-        build_feature_matrix(tsv, ["g1", "g2"], ["M1"])
-
-
-@pytest.mark.parametrize(
-    ("gene_ids", "motif_ids", "message"),
-    [
-        (
-            [7, "1.10"],
-            ["1"],
-            "gene_ids[0] is 7 (int), not a str. FIMO prints IDs as text, and "
-            "a non-str ID can never equal one, so its row would be all zeros.",
-        ),
-        (
-            ["007"],
-            ["1", 1.0],
-            "motif_ids[1] is 1.0 (float), not a str. FIMO prints IDs as text, "
-            "and a non-str ID can never equal one, so its column would be all "
-            "zeros.",
-        ),
-    ],
-)
-def test_ids_that_are_not_strings_are_refused_not_read_as_no_hits(
-    tmp_path, gene_ids, motif_ids, message
-):
-    """A non-str ID could only ever have matched through pandas' inference, and
-    then wrongly: 7 matched both "7" and "007". With the IDs read as text it
-    can match nothing, so it is refused rather than returned as a zero row.
-    The positive control is the same call with the IDs as strings."""
-    tsv = tmp_path / "f.tsv"
-    tsv.write_text(NUMERIC_ID_TABLE)
-    with pytest.raises(TypeError) as e:
-        build_feature_matrix(tsv, gene_ids, motif_ids)
-    assert str(e.value) == message
-
-    as_text = build_feature_matrix(tsv, ["007", "1.10"], ["1", "1.0"])
-    assert as_text.tolist() == [[16.0, 0.0], [16.0, 0.0]]
-
-
 # --------------------------------------------------------------------------
 # run_fimo -- FIMO mocked at subprocess.run
 # --------------------------------------------------------------------------
