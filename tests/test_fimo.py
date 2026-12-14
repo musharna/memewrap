@@ -332,6 +332,105 @@ def test_a_scan_with_no_hits_gives_a_zero_matrix_of_the_right_shape(tmp_path):
     assert X.shape == (2, 1) and not X.any()
 
 
+# Printed by `fimo --oc` 5.5.9 (comments stripped by run_fimo) for three
+# sequences named 007, 1.10 and NA, each carrying PLANTED_MOTIF once, scanned
+# with a motif whose ID is 1. Every ID in it reads as a number or a missing value
+# to pandas' type inference: 007 -> 7, 1.10 -> 1.1, NA -> NaN, 1 -> 1.
+NUMERIC_ID_TABLE = (
+    "motif_id\tmotif_alt_id\tsequence_name\tstart\tstop\tstrand\tscore\tp-value\t"
+    "q-value\tmatched_sequence\n"
+    "1\tplanted\t1.10\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+    "1\tplanted\tNA\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+    "1\tplanted\t007\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+)
+
+
+def test_ids_that_look_like_numbers_are_matched_as_fimo_printed_them(tmp_path):
+    """FIMO's IDs are labels. Read with type inference, 007 became 7, 1.10 became
+    1.1, NA became NaN and the motif 1 became 1, so none matched the caller's
+    strings and three real hits came back as the all-zero matrix of a scan that
+    found nothing. The positive control is the same table with IDs inference
+    leaves alone."""
+    tsv = tmp_path / "f.tsv"
+    tsv.write_text(NUMERIC_ID_TABLE)
+    X = build_feature_matrix(tsv, ["007", "1.10", "NA", "7"], ["1"])
+    assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]]
+
+    plain = tmp_path / "plain.tsv"
+    plain.write_text(
+        NUMERIC_ID_TABLE.replace("\t1.10\t", "\tg1\t")
+        .replace("\tNA\t", "\tg2\t")
+        .replace("\t007\t", "\tg3\t")
+        .replace("\n1\t", "\nM1\t")
+    )
+    X = build_feature_matrix(plain, ["g3", "g1", "g2", "g4"], ["M1"])
+    assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]]
+
+    # Without the NA row every sequence name is numeric, and inference takes
+    # the whole column (with it, NA kept the column text).
+    numeric = tmp_path / "numeric.tsv"
+    numeric.write_text(
+        "".join(
+            line
+            for line in NUMERIC_ID_TABLE.splitlines(keepends=True)
+            if "\tNA\t" not in line
+        )
+    )
+    X = build_feature_matrix(numeric, ["007", "1.10", "NA"], ["1"])
+    assert X.tolist() == [[16.0], [16.0], [0.0]]
+
+
+def test_a_score_that_is_not_a_number_is_refused_not_compared_as_text(tmp_path):
+    """The IDs are read without NA detection, so that a sequence named NA stays
+    NA. Without score's declared dtype, an empty score cell would then turn the
+    column to text, and the max per pair would compare text: "9.0" beats
+    "16.0". The bad cell is on a sequence the caller does not model, so only
+    the read can see it; the matrix built without the check is [[9.0], [0.0]].
+    The positive control is the table without that cell."""
+    tsv = tmp_path / "f.tsv"
+    tsv.write_text(HEADER + _row("M1", "g1", 9.0) + _row("M1", "g1", 16.0))
+    assert build_feature_matrix(tsv, ["g1", "g2"], ["M1"]).tolist() == [[16.0], [0.0]]
+
+    tsv.write_text(tsv.read_text() + _row("M1", "not_modelled", ""))
+    with pytest.raises(ValueError, match="could not convert string to float: ''"):
+        build_feature_matrix(tsv, ["g1", "g2"], ["M1"])
+
+
+@pytest.mark.parametrize(
+    ("gene_ids", "motif_ids", "message"),
+    [
+        (
+            [7, "1.10"],
+            ["1"],
+            "gene_ids[0] is 7 (int), not a str. FIMO prints IDs as text, and "
+            "a non-str ID can never equal one, so its row would be all zeros.",
+        ),
+        (
+            ["007"],
+            ["1", 1.0],
+            "motif_ids[1] is 1.0 (float), not a str. FIMO prints IDs as text, "
+            "and a non-str ID can never equal one, so its column would be all "
+            "zeros.",
+        ),
+    ],
+)
+def test_ids_that_are_not_strings_are_refused_not_read_as_no_hits(
+    tmp_path, gene_ids, motif_ids, message
+):
+    """A non-str ID could only ever have matched through pandas' inference, and
+    then wrongly: 7 matched both "7" and "007". With the IDs read as text it
+    can match nothing, so it is refused rather than returned as a zero row.
+    The positive control is the same call with the IDs as strings."""
+    tsv = tmp_path / "f.tsv"
+    tsv.write_text(NUMERIC_ID_TABLE)
+    with pytest.raises(TypeError) as e:
+        build_feature_matrix(tsv, gene_ids, motif_ids)
+    assert str(e.value) == message
+
+    as_text = build_feature_matrix(tsv, ["007", "1.10"], ["1", "1.0"])
+    assert as_text.tolist() == [[16.0, 0.0], [16.0, 0.0]]
+
+
 # --------------------------------------------------------------------------
 # run_fimo -- FIMO mocked at subprocess.run
 # --------------------------------------------------------------------------
@@ -988,6 +1087,46 @@ def test_a_real_scan_with_no_hits_gives_a_zero_matrix(tmp_path, motif_db):
                 assert X.tolist() == [[0.0], [0.0], [0.0]], t
             else:
                 assert X.tolist() == [[0.0], [16.0], [0.0]], t
+
+
+@requires_meme
+@pytest.mark.meme
+def test_real_ids_that_look_like_numbers_reach_the_matrix(tmp_path):
+    """The real FIMO side of NUMERIC_ID_TABLE: sequences named 007, 1.10 and NA
+    and a motif named 1, through run_fimo in both modes and the chunked scan,
+    into the matrix. s3, the one sequence without the motif, is the zero."""
+    names = ["007", "1.10", "NA", "s3"]
+    fa = tmp_path / "in.fa"
+    fa.write_text(
+        "".join(
+            f">{n}\nAAAA{'CCCCCCCC' if n == 's3' else PLANTED_MOTIF}GGGG\n"
+            for n in names
+        )
+    )
+    db = tmp_path / "one.meme"
+    rows = [
+        " ".join("0.997" if b == base else "0.001" for b in "ACGT")
+        for base in PLANTED_MOTIF
+    ]
+    db.write_text(
+        "MEME version 4\n\nALPHABET= ACGT\n\nstrands: + -\n\n"
+        "Background letter frequencies\nA 0.25 C 0.25 G 0.25 T 0.25\n\n"
+        "MOTIF 1 planted\n"
+        f"letter-probability matrix: alength= 4 w= {len(PLANTED_MOTIF)} "
+        "nsites= 100 E= 1e-30\n" + "\n".join(rows) + "\n"
+    )
+    tables = [
+        run_fimo(fa, db, tmp_path / "oc.tsv", thresh="1e-3"),
+        run_fimo(fa, db, tmp_path / "text.tsv", thresh="1e-3", text=True),
+    ]
+    with pytest.warns(UserWarning, match="q-value"):
+        tables.append(
+            run_fimo_parallel(fa, db, tmp_path / "par", n_chunks=2, thresh="1e-3")
+        )
+    for t in tables:
+        assert "\t007\t" in t.read_text(), f"{t}: FIMO did not print 007 verbatim"
+        X = build_feature_matrix(t, names, ["1"])
+        assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]], t
 
 
 @requires_meme

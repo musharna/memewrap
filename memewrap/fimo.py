@@ -318,7 +318,9 @@ def build_feature_matrix(
     """(n_genes, n_motifs) matrix of the MAX FIMO score per pair; 0 where no hit.
 
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
-    label vectors stay aligned. A gene or motif absent from the scan is an
+    label vectors stay aligned. Both are strings, matched against FIMO's
+    `sequence_name` / `motif_id` exactly as FIMO printed them (`007` is not
+    `7`); a non-str ID raises TypeError. A gene or motif absent from the scan is an
     all-zero row/column rather than a missing one -- dropping it would silently
     shift every downstream index. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
@@ -331,13 +333,31 @@ def build_feature_matrix(
     treats 0 as a magnitude.
     """
     gene_ids, motif_ids = list(gene_ids), list(motif_ids)
+    for label, ids, axis in (
+        ("gene_ids", gene_ids, "row"),
+        ("motif_ids", motif_ids, "column"),
+    ):
+        for i, v in enumerate(ids):
+            if not isinstance(v, str):
+                raise TypeError(
+                    f"{label}[{i}] is {v!r} ({type(v).__name__}), not a str. FIMO "
+                    f"prints IDs as text, and a non-str ID can never equal one, so "
+                    f"its {axis} would be all zeros."
+                )
     idx = {g: i for i, g in enumerate(gene_ids)}
     mdx = {m: j for j, m in enumerate(motif_ids)}
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
     try:
+        # The IDs are read as the text FIMO printed. Inferred, a column of
+        # sequence names 007 / 1.10 / NA became 7 / 1.1 / NaN and matched none of
+        # the caller's strings: real hits returned as the no-hit zero matrix.
         df = pd.read_csv(
-            fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"]
+            fimo_tsv,
+            sep="\t",
+            usecols=["motif_id", "sequence_name", "score"],
+            dtype={"motif_id": str, "sequence_name": str, "score": "float64"},
+            keep_default_na=False,
         )
     except pd.errors.EmptyDataError:
         # FIMO writes NOTHING, not even its header, for a scan with no hits:

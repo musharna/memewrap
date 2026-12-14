@@ -6,6 +6,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`build_feature_matrix` no longer returns real hits as an all-zero matrix when
+  FIMO's IDs look like numbers.** It read FIMO's table with pandas' type inference,
+  so when every sequence name (or motif ID) in it parsed as a number or a missing
+  value, `007` became `7`, `1.10` became `1.1`, `NA` became NaN and a motif `1`
+  became `1`. None of those matched the caller's string IDs, and the result was the
+  zero matrix of a scan with no hits. Seen with real FIMO 5.5.9: three hits at score
+  16 came back as `[0, 0, 0]`. `motif_id` and `sequence_name` are now read as the
+  text FIMO printed. Behaviour changes: a `gene_ids` or `motif_ids` entry that is
+  not a `str` raises `TypeError` naming its position, value and type. Before, an
+  int could match only through that inference, and then wrongly (`7` matched both
+  `7` and `007`). A non-numeric `score` cell raises `ValueError`; before, it was
+  read as NaN.
 - **`build_feature_matrix` returns the zero matrix for a scan with no hits instead of
   raising.** FIMO writes nothing at all, not even its header, when it finds no hit: an
   empty stdout under `--text`, and a `fimo.tsv` of comments only under `--oc`, which
