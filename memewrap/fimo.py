@@ -47,6 +47,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ._table import csv_options
 from .tools import find_tool
 
 __all__ = [
@@ -320,7 +321,9 @@ def build_feature_matrix(
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
     label vectors stay aligned. A gene or motif absent from the scan is an
     all-zero row/column rather than a missing one -- dropping it would silently
-    shift every downstream index. A scan with no hits at all is an empty file
+    shift every downstream index. IDs are compared as text, `str(id)` against
+    the name FIMO printed, so `4609` and `"4609"` both find a sequence named
+    `4609`, and `"0012"` is not `12`. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
 
     Note that 0 means "no hit at the scan threshold", not "score zero". FIMO
@@ -331,13 +334,21 @@ def build_feature_matrix(
     treats 0 as a magnitude.
     """
     gene_ids, motif_ids = list(gene_ids), list(motif_ids)
-    idx = {g: i for i, g in enumerate(gene_ids)}
-    mdx = {m: j for j, m in enumerate(motif_ids)}
+    # IDs are matched as text: FIMO's columns are the FASTA and MOTIF names as
+    # written, and a caller's IDs may be numbers read from a label file.
+    idx = {str(g): i for i, g in enumerate(gene_ids)}
+    mdx = {str(m): j for j, m in enumerate(motif_ids)}
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
+    cols = ["motif_id", "sequence_name", "score"]
     try:
+        # Read directly, not through read_meme_table: a scan's table can be
+        # millions of rows, and its `#` provenance lines (if the caller passes
+        # FIMO's own fimo.tsv) match no gene and are filtered out below.
         df = pd.read_csv(
-            fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"]
+            fimo_tsv,
+            usecols=cols,
+            **csv_options(cols, frozenset({"motif_id", "sequence_name"})),
         )
     except pd.errors.EmptyDataError:
         # FIMO writes NOTHING, not even its header, for a scan with no hits:
