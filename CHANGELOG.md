@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
+  output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
+  into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
+  raised `TomtomError` but left the earlier `tomtom.tsv` there to be read as this run's
+  matches. A rerun that exited 0 without writing a table was worse: it returned the
+  earlier table's path instead of raising. `run_tomtom` (and so `match_count`) now
+  removes `<outdir>/tomtom.tsv` before TOMTOM starts. The exceptions and their messages
+  are unchanged; an earlier `tomtom.tsv` in `outdir` is removed even if the new run
+  fails. TOMTOM's `tomtom.html` and `tomtom.xml` from an earlier run are still left in
+  place. Seen with bioconda TOMTOM 5.5.9.
+
 - **`build_feature_matrix` returns the zero matrix for a scan with no hits instead of
   raising.** FIMO writes nothing at all, not even its header, when it finds no hit: an
   empty stdout under `--text`, and a `fimo.tsv` of comments only under `--oc`, which
