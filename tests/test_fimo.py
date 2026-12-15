@@ -1359,3 +1359,83 @@ def test_a_gene_or_motif_listed_twice_gets_its_scores_in_every_position(tmp_path
         [5.0, 0.0],
         [0.0, 7.0],
     ]
+
+
+# The strings pandas.read_csv turns into NaN by default (pandas 2.x), every
+# one a legal FASTA name and MEME motif id that FIMO prints back as written.
+PANDAS_NA_STRINGS = [
+    "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND",
+    "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+]  # fmt: skip
+
+
+def test_ids_that_pandas_reads_as_missing_keep_their_hits(tmp_path):
+    """read_csv's default na_values turned a sequence or motif named NA, None,
+    null, ... into NaN, which matches no id, so every hit on it was dropped and
+    its row or column read as "no hit". Ordinary names in the same table are
+    the positive control; the integer/zero-padded id question is separate and
+    untouched (an owner decision)."""
+    tsv = tmp_path / "hits.tsv"
+    rows = [_row("M1", name, 3) for name in PANDAS_NA_STRINGS]
+    rows += [_row(name, "g1", 4) for name in PANDAS_NA_STRINGS]
+    tsv.write_text(HEADER + _row("M1", "g1", 9) + "".join(rows))
+    X = build_feature_matrix(
+        tsv, ["g1", *PANDAS_NA_STRINGS], ["M1", *PANDAS_NA_STRINGS]
+    )
+    n = len(PANDAS_NA_STRINGS)
+    assert X[0].tolist() == [9.0] + [4.0] * n
+    assert X[1:, 0].tolist() == [3.0] * n
+    assert not X[1:, 1:].any()
+
+
+def test_a_raw_oc_fimo_tsv_with_its_comment_trailer_still_reads(tmp_path):
+    """The NaN fix must not change how a table is read otherwise: FIMO's own
+    fimo.tsv, trailer comments and all, gives the same matrix as run_fimo's
+    stripped copy."""
+    raw, stripped = tmp_path / "raw.tsv", tmp_path / "stripped.tsv"
+    raw.write_text(REAL_FIMO_OC_TSV)
+    stripped.write_text(REAL_FIMO_OC_ROWS)
+    for t in (raw, stripped):
+        X = build_feature_matrix(t, ["s1", "s2", "s3"], ["PLANTED1"])
+        assert X.tolist() == [[16.0], [16.0], [0.0]]
+
+
+@requires_meme
+@pytest.mark.meme
+def test_real_fimo_prints_na_like_names_and_the_matrix_keeps_them(tmp_path):
+    """FIMO 5.5.9 writes a sequence named NA and a motif named null back
+    verbatim; the matrix built from its real output has their hits."""
+    from conftest import _motif_block
+
+    db = tmp_path / "na.meme"
+    db.write_text(
+        "MEME version 4\n\nALPHABET= ACGT\n\nstrands: + -\n\n"
+        "Background letter frequencies\nA 0.25 C 0.25 G 0.25 T 0.25\n\n"
+        + _motif_block("PLANTED1", "planted", PLANTED_MOTIF)
+        + _motif_block("null", "nullalt", PLANTED_MOTIF)
+    )
+    fa = tmp_path / "na.fa"
+    fa.write_text("".join(f">{n}\nAAAA{PLANTED_MOTIF}GGGG\n" for n in ("s1", "NA")))
+    for t in (
+        run_fimo(fa, db, tmp_path / "oc.tsv", thresh="1e-3"),
+        run_fimo(fa, db, tmp_path / "text.tsv", thresh="1e-3", text=True),
+    ):
+        assert "\tNA\t" in t.read_text() and t.read_text().count("null\t") == 2
+        X = build_feature_matrix(t, ["s1", "NA"], ["PLANTED1", "null"])
+        assert X.tolist() == [[16.0, 16.0], [16.0, 16.0]], t
+
+
+def test_restoring_na_like_names_leaves_integer_looking_ids_matching_as_before(
+    tmp_path,
+):
+    """How integer-looking ids match zero-padded names is an open owner
+    decision, so the NaN fix must not move it: in a table where "007" and "1"
+    share a column with "NA", read_csv still makes them 7.0 and 1.0, matched by
+    the ints 7 and 1 (and not by the strings) exactly as before the fix --
+    while "NA" now matches "NA"."""
+    tsv = tmp_path / "hits.tsv"
+    tsv.write_text(
+        HEADER + _row("M1", "007", 2) + _row("M1", "1", 3) + _row("M1", "NA", 4)
+    )
+    X = build_feature_matrix(tsv, [7, 1, "007", "1", "NA"], ["M1"])
+    assert X[:, 0].tolist() == [2.0, 3.0, 0.0, 0.0, 4.0]

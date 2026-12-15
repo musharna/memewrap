@@ -47,6 +47,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   position; each earlier copy was all zeros, which reads as "no hit". The matrix is
   still shaped and ordered exactly as the lists are, and every copy now carries the
   same scores. Matrices for lists without repeats are unchanged.
+- **`build_feature_matrix` keeps hits on sequences and motifs named `NA`, `None`,
+  `null`, `nan`, `N/A`, ...** pandas reads those names as missing values by default,
+  and a missing value matches no ID, so every hit on such a sequence or motif was
+  dropped and its row or column read as "no hit". FIMO 5.5.9 prints these names back
+  exactly as written. Those cells now keep the name. Every other cell is read as before,
+  so integer-looking IDs match exactly as they did.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

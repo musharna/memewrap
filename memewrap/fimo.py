@@ -394,14 +394,13 @@ def build_feature_matrix(
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
     try:
-        df = pd.read_csv(
-            fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"]
-        )
+        df = pd.read_csv(fimo_tsv, sep="\t", usecols=_MATRIX_COLUMNS)
     except pd.errors.EmptyDataError:
         # FIMO writes NOTHING, not even its header, for a scan with no hits:
         # `--text` prints no line, and `--oc` writes a fimo.tsv of comments
         # only, which run_fimo strips (5.5.9). An empty file IS the no-hit table.
         return X
+    _restore_na_like_ids(df, fimo_tsv)
     df = df[df["sequence_name"].isin(idx) & df["motif_id"].isin(mdx)]
     if df.empty:
         return X
@@ -409,6 +408,34 @@ def build_feature_matrix(
     for (g, m), s in grp.items():
         X[np.ix_(idx[g], mdx[m])] = s
     return X
+
+
+_MATRIX_COLUMNS = ["motif_id", "sequence_name", "score"]
+
+
+def _restore_na_like_ids(df: pd.DataFrame, fimo_tsv: str | os.PathLike) -> None:
+    """Put back the id cells read_csv turned into NaN, as the text FIMO wrote.
+
+    By default read_csv reads the NAMES "NA", "None", "null", "nan", ... as
+    missing, which matches no id and drops every hit on that sequence or motif.
+    FIMO never leaves these columns empty, so a NaN there was a name. Only those
+    cells are replaced: every other cell keeps the type read_csv inferred, so how
+    integer-looking ids match is unchanged (an open owner decision).
+    """
+    raw = None
+    for col in ("motif_id", "sequence_name"):
+        lost = df[col].isna()
+        if not lost.any():
+            continue
+        if raw is None:
+            raw = pd.read_csv(
+                fimo_tsv,
+                sep="\t",
+                usecols=_MATRIX_COLUMNS,
+                dtype=str,
+                keep_default_na=False,
+            )
+        df[col] = df[col].astype(object).where(~lost, raw[col])
 
 
 def _positions(ids: list) -> dict:
