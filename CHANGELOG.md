@@ -6,6 +6,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`find_tool` returns an absolute path, so the binary it checked is the one that
+  runs.** A relative `meme_bin=`, `MEME_BIN` or `PATH` entry came back relative, and
+  `meme_bin="."` (or `MEME_BIN=.`) came back as the bare name `streme`, which every
+  wrapper passed to `subprocess.run` and exec looked up on `PATH`: the `./streme` that
+  was verified was not the binary that ran, or nothing ran. The path is now made
+  absolute against the working directory at lookup time (`..` and symlinks are kept as
+  given, not resolved). Behaviour change: `find_tool`, `verify_tools` and
+  `require_tools` return absolute paths where they returned relative ones; error
+  messages are unchanged.
+- **`meme_bin=` accepts any `os.PathLike` and bytes paths.** It was read with `str()`,
+  which for an `os.PathLike` other than `pathlib.Path` is its repr and for bytes is
+  `"b'...'"`; that directory never exists, so the lookup fell back to `PATH` and
+  returned a different `streme` from the one the caller pointed at.
+- **`verify_tools` no longer raises `OSError`.** A name longer than the filesystem's
+  limit (`ENAMETOOLONG`) or a `meme_bin` the user cannot traverse (`EACCES`) made the
+  directory probe raise out of `verify_tools`, `find_tool` and `require_tools`, so one
+  bad name failed the whole batch. Such a path now counts as not executable there:
+  `PATH` is tried next, `verify_tools` reports that name alone as `None`, and
+  `find_tool` / `require_tools` raise `MemeToolNotFound` naming it. Behaviour change:
+  an unreadable `meme_bin` no longer stops the lookup with `PermissionError`; a tool on
+  `PATH` is used instead, as for a `meme_bin` without the tool.
+- **`verify_tools("streme")` / `require_tools("streme")` look up one tool.** A bare
+  string was iterated as its characters, so `require_tools("streme")` raised
+  "missing MEME-suite tools: ['s', 't', 'r', 'e', 'm']" with `streme` installed.
+
 - **Motif IDs, sequence names and motif-file paths are read back as MEME printed
   them.** `read_tomtom`, `read_sea`, `read_ame` and `build_feature_matrix` read MEME's
   unquoted tables with pandas' CSV defaults, which treat some legal names as syntax.
