@@ -9,13 +9,17 @@ or a wrapper that lost the control set, tends to break only one of them.
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from conftest import requires_enrichment, write_fasta
 from memewrap import MemeToolNotFound, SeaError, read_sea, run_sea
@@ -508,6 +512,173 @@ def test_sea_output_that_is_not_utf8_is_kept_not_raised(tmp_path, motif_db, fake
         "FATAL: No alphabet found in motif file(s)."
     )
     assert not tsv.exists()
+
+
+# --------------------------------------------------------------------------
+# Properties (hypothesis) -- no binary needed
+# --------------------------------------------------------------------------
+#
+# tests/test_properties.py holds the package-wide properties: read_sea's round
+# trip of awkward names, and run_sea's "a table or SeaError, never a stale
+# one" over every exit. These two are run_sea's own: the whole command line as
+# a function of its arguments, and SEA's output as arbitrary bytes.
+
+PROPS = settings(
+    max_examples=200,
+    derandomize=True,
+    database=None,
+    deadline=None,
+    # Each example makes its own output directory; the fixtures it shares
+    # (inputs, the fake's bin directory) are read-only to run_sea.
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+
+
+def _legal(thresh, threshold_on) -> bool:
+    """The documented rule, written independently of run_sea's: a threshold is
+    positive, and only an E-value threshold may exceed 1."""
+    if thresh is None:
+        return True
+    if math.isnan(thresh) or thresh <= 0:
+        return False
+    return threshold_on == "evalue" or thresh <= 1
+
+
+class _RecordArgv:
+    """subprocess.run answering at once, as SEA succeeding: a process per
+    example would make a 200-example search slow. FakeSea, above, replays
+    through a real process, and the real-execution tests check the argv."""
+
+    def __init__(self) -> None:
+        self.argvs: list[list[str]] = []
+
+    def __call__(self, cmd, **kwargs):
+        self.argvs.append(list(cmd))
+        if "--oc" in cmd:
+            (Path(cmd[cmd.index("--oc") + 1]) / "sea.tsv").write_text(REAL_SEA_TSV)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, REAL_SEA_TSV, "")
+
+
+def _after(argv: list[str], flag: str) -> list[str]:
+    return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
+
+
+_EXTRA_ARG = st.text(
+    st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=6
+)
+
+
+@PROPS
+@given(
+    with_control=st.booleans(),
+    thresh=st.one_of(
+        st.none(),
+        st.floats(allow_nan=True, allow_infinity=True),
+        # Edges a draw can miss: NaN, which fails every comparison,
+        # the infinities, the smallest subnormal, 1 and the float after it.
+        st.sampled_from(
+            [math.nan, math.inf, -math.inf, 5e-324, 1.0, math.nextafter(1.0, 2.0), -0.0]
+        ),
+    ),
+    threshold_on=st.sampled_from(["evalue", "qvalue", "pvalue"]),
+    order=st.one_of(st.none(), st.integers(0, 5)),
+    seed=st.one_of(st.none(), st.integers(0, 2**31 - 1)),
+    text=st.booleans(),
+    picks=st.lists(st.integers(0, 1), min_size=1, max_size=4),
+    extra=st.one_of(st.none(), st.lists(_EXTRA_ARG, max_size=4)),
+)
+def test_the_command_line_is_exactly_what_was_asked_for(
+    tmp_path,
+    motif_db,
+    enrichment_db,
+    fake_sea,
+    monkeypatch,
+    with_control,
+    thresh,
+    threshold_on,
+    order,
+    seed,
+    text,
+    picks,
+    extra,
+):
+    """One output mode; each input after its flag, the motif files in the
+    order given (a duplicate stays one -- see the PR's owner-decision note);
+    each option present iff passed, carrying its value; the statistic's flag
+    iff it is not the default; `extra` as the verbatim tail; and nothing else.
+    A threshold the documented rule refuses -- NaN, zero, negative, a q- or
+    p-value above 1 -- raises ValueError and launches nothing."""
+    rec = _RecordArgv()
+    monkeypatch.setattr("memewrap.sea.subprocess.run", rec)
+    p, c = _tiny(tmp_path)
+    control = c if with_control else None
+    motifs = [(motif_db, enrichment_db)[i] for i in picks]
+    out = Path(tempfile.mkdtemp(dir=tmp_path)) / "out"
+    kw = dict(control=control, thresh=thresh, threshold_on=threshold_on)
+    kw |= dict(order=order, seed=seed, text=text, extra=extra)
+    if not _legal(thresh, threshold_on):
+        with pytest.raises(ValueError, match="thresh"):
+            run_sea(p, motifs, out, meme_bin=fake_sea.bin_dir, **kw)
+        assert rec.argvs == [] and not out.exists()
+        return
+
+    assert run_sea(p, motifs, out, meme_bin=fake_sea.bin_dir, **kw) == out / "sea.tsv"
+    [argv] = rec.argvs
+    assert argv[0] == fake_sea.exe
+    assert ("--text" in argv) is text
+    assert _after(argv, "--oc") == ([] if text else [str(out)])
+    assert _after(argv, "--p") == [str(p)]
+    assert _after(argv, "--n") == ([] if control is None else [str(c)])
+    assert _after(argv, "--m") == [str(m) for m in motifs]
+    sent = _after(argv, "--thresh")
+    assert sent == ([] if thresh is None else [str(thresh)])
+    assert [float(t) for t in sent] == ([] if thresh is None else [thresh])
+    assert ("--qvalue" in argv) is (threshold_on == "qvalue")
+    assert ("--pvalue" in argv) is (threshold_on == "pvalue")
+    assert _after(argv, "--order") == ([] if order is None else [str(order)])
+    assert _after(argv, "--seed") == ([] if seed is None else [str(seed)])
+    tail = extra or []
+    assert argv[len(argv) - len(tail) :] == tail
+    size = [1, 1 if text else 2, 2, 0 if control is None else 2, 2 * len(motifs)]
+    size += [0 if thresh is None else 2, 0 if threshold_on == "evalue" else 1]
+    size += [0 if order is None else 2, 0 if seed is None else 2, len(tail)]
+    assert len(argv) == sum(size), f"unaccounted arguments in {argv}"
+
+
+# SEA writes no carriage returns, and run_sea reads its output in text mode,
+# which folds them into newlines: outside what is claimed here.
+_SEA_BYTES = st.binary(max_size=60).map(lambda b: b.replace(b"\r", b""))
+
+
+@PROPS
+@given(
+    returncode=st.sampled_from([0, 0, 0, 1, 2, -9]),
+    head=st.sampled_from([b"RANK\t", b"", b"rank\t", b"\nRANK\t"]),
+    body=_SEA_BYTES,
+    stderr=_SEA_BYTES,
+)
+def test_any_bytes_sea_prints_come_back_as_its_table_or_as_sea_error(
+    tmp_path, motif_db, fake_sea, returncode, head, body, stderr
+):
+    """Whatever bytes SEA prints, UTF-8 or not, through a real process:
+    run_sea returns iff SEA exited 0 with a table on stdout, and sea.tsv is
+    then those bytes exactly; otherwise it raises SeaError -- never a decoding
+    error -- quoting SEA's stderr with each byte that is not UTF-8 spelled out,
+    and leaves no sea.tsv."""
+    p, c = _tiny(tmp_path)
+    out = Path(tempfile.mkdtemp(dir=tmp_path))
+    stdout = head + body
+    fake_sea.stdout, fake_sea.stderr, fake_sea.returncode = stdout, stderr, returncode
+    kw = {"control": c, "meme_bin": fake_sea.bin_dir}
+    if returncode == 0 and head == b"RANK\t":
+        assert run_sea(p, motif_db, out, **kw).read_bytes() == stdout
+        return
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, **kw)
+    quoted = stderr.decode("utf-8", "backslashreplace").strip()[-2000:]
+    assert str(e.value).endswith(f"  stderr: {quoted}")
+    assert not (out / "sea.tsv").exists()
 
 
 # --------------------------------------------------------------------------
