@@ -182,14 +182,17 @@ def run_fimo(
         cmd = [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(fasta)]
         # Streamed beside out_tsv and renamed into place only after a zero exit.
         part = out_tsv.with_name(f".{out_tsv.name}.part")
-        with open(part, "w") as fh:
-            proc = subprocess.run(
-                cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
-            )
-        if proc.returncode != 0:
-            part.unlink()
-        _raise_if_failed(proc, cmd)
-        part.replace(out_tsv)
+        try:
+            with open(part, "w") as fh:
+                proc = subprocess.run(
+                    cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
+                )
+            _raise_if_failed(proc, cmd)
+            part.replace(out_tsv)
+        finally:
+            # Gone after the rename; otherwise this run's partial stdout -- a
+            # non-zero exit, or FIMO never started (ENOEXEC) or interrupted.
+            part.unlink(missing_ok=True)
         return out_tsv
 
     workdir = out_tsv.parent / f".{out_tsv.stem}_fimo_oc"

@@ -1113,3 +1113,50 @@ def test_an_out_tsv_that_is_an_input_is_refused_before_the_input_is_deleted(
         assert run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent) == out
         assert target.read_bytes() == before
         assert not out.is_symlink()
+
+
+def test_a_text_run_that_cannot_start_fimo_leaves_no_part_file(tmp_path):
+    """`--text` streams into `.<name>.part` and removed it only on a non-zero
+    exit. When FIMO never ran -- an executable `fimo` the kernel cannot load
+    (ENOEXEC, a truncated or wrong-architecture download), a Ctrl-C mid-scan --
+    subprocess.run raised instead of returning, and the empty .part stayed
+    beside out_tsv. Real exec, no mock: the kernel refuses the file. The
+    exception reaches the caller unchanged; the positive control is a fimo
+    that runs."""
+    fa, db = _scan_inputs(tmp_path)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "fimo"
+    exe.write_bytes(b"\x7fELF not really\n")
+    exe.chmod(0o755)
+    out = tmp_path / "hits.tsv"
+    with pytest.raises(OSError) as e:
+        run_fimo(fa, db, out, text=True, meme_bin=bindir)
+    assert e.value.errno == 8  # ENOEXEC
+    assert sorted(os.listdir(tmp_path)) == ["bin", "planted.meme", "two.fa"]
+
+    exe.write_text(f"#!/bin/sh\nprintf '{REAL_FIMO_HEADER}'\n")
+    assert run_fimo(fa, db, out, text=True, meme_bin=bindir).read_text() == (
+        REAL_FIMO_HEADER
+    )
+    assert sorted(os.listdir(tmp_path)) == ["bin", "hits.tsv", "planted.meme", "two.fa"]
+
+
+def test_an_interrupted_text_run_leaves_no_part_file(tmp_path, fake_fimo, monkeypatch):
+    """The same, for an exception raised while FIMO runs: KeyboardInterrupt,
+    which subprocess.run re-raises after killing the child."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+
+    def interrupted(cmd, **kwargs):
+        fake_fimo.run(cmd, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent)
+    assert [n for n in os.listdir(tmp_path) if "hits" in n] == []
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", fake_fimo.run)
+    assert run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent) == out
+    assert [n for n in os.listdir(tmp_path) if "hits" in n] == ["hits.tsv"]

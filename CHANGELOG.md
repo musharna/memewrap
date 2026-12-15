@@ -22,6 +22,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (directly, or through a symlinked directory) now raises `ValueError` before anything
   on disk changes. A symlink *to* an input is still accepted as `out_tsv`: it is
   replaced, and the input it pointed to is left whole.
+- **`run_fimo(text=True)` no longer leaves `.<name>.part` behind when FIMO never
+  finishes.** The partial-output file was removed only on a non-zero exit. When
+  `subprocess.run` raised instead -- a `fimo` the system cannot execute (`OSError`,
+  e.g. a truncated or wrong-architecture binary), or Ctrl-C during a scan -- it stayed
+  beside `out_tsv`. It is now removed however the run ends; the exception reaches the
+  caller unchanged.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
