@@ -6,6 +6,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_ame` no longer leaves an `ame.tsv` behind when it raises `AmeError`.** In text
+  mode, when AME exited 0 without printing a table (`--version` in `extra` does this),
+  the wrapper wrote AME's stdout to `<outdir>/ame.tsv` and then raised, saying there was
+  no table at that path. Stdout behind a blank line still parsed with `read_ame` as a
+  result. Under `--oc` (`text=False`), a failed run left the file AME had written before
+  failing. Bioconda AME 5.5.9 leaves a 0-byte file; a header-only file reads as "nothing
+  enriched". Now `ame.tsv` is written only once it is a table, and removed on every
+  `AmeError` path. The exceptions and their messages are unchanged. Behaviour change:
+  under `--oc`, the `ame.tsv` AME wrote during a failed run is deleted. AME's other files
+  in `outdir` are not touched. Seen with bioconda AME 5.5.9.
+- **`run_ame` accepts a relative sequence or motif path that starts with `-`.** AME
+  reads its inputs positionally and has no `--` separator. A sequence file named
+  `-p.fa` (or `./-p.fa`, which `Path` shortens to `-p.fa`) was parsed as options:
+  AME 5.5.9 printed its usage and exited 1, and the wrapper raised `AmeError` for a
+  file that exists. Such paths are now passed as `./-p.fa`. Other paths reach AME
+  unchanged.
+- **`run_ame` no longer raises `UnicodeDecodeError` when AME prints bytes that are not
+  UTF-8.** AME copies motif IDs into its table byte for byte, and prints motif file
+  names on stderr. So a Latin-1 motif file, or a file name that is not UTF-8, made
+  `run_ame` raise `UnicodeDecodeError` even when AME succeeded, or in place of
+  `AmeError` when it failed. AME's table is now copied to `ame.tsv` as bytes, without
+  decoding, so text mode and `--oc` write the same bytes. Stderr is decoded as UTF-8
+  with replacement characters, for the `AmeError` message only. A UTF-8 table is
+  unchanged. `read_ame` still decodes `ame.tsv` as UTF-8, so for now a Latin-1 table
+  has to be read with `pandas.read_csv(..., encoding="latin-1")`.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
