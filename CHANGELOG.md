@@ -30,6 +30,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   promise that a run refused before launch leaves `outdir` as it was. The exception and
   its message are unchanged.
 
+- **Motif IDs, sequence names and motif-file paths are read back as MEME printed
+  them.** `read_tomtom`, `read_sea`, `read_ame` and `build_feature_matrix` read MEME's
+  unquoted tables with pandas' CSV defaults, which treat some legal names as syntax.
+  On bioconda MEME 5.5.9 output: a `#` anywhere in a motif ID, or in the motif file's
+  path (SEA's `DB`, AME's `motif_DB`), made `read_sea`/`read_ame` raise "Integer column
+  has NA values" and cut `read_tomtom`'s row short, so `match_count` did not count that
+  motif; an ID starting with `"` merged rows; `NA`, `null`, `None` and `nan` became
+  missing values; and all-numeric sequence names or motif IDs became numbers, so
+  `build_feature_matrix` returned all zeros for a scan of sequences named `4609`.
+  Identifier columns are now read as text, quoting is off, and only lines that START
+  with `#` (MEME's provenance trailer) are dropped. Behaviour changes: `read_tomtom`'s
+  `Query_ID`/`Target_ID` are now always strings (`"1"`, not `1`); `build_feature_matrix`
+  matches `str(id)` against FIMO's names, so numeric IDs still find all-numeric names
+  and `"0012"` no longer equals `12`. A row whose first field begins with `#` is still
+  read as provenance and dropped.
+- **`run_ame` no longer leaves an `ame.tsv` behind when AME exits 0 without a
+  table.** In text mode `run_ame` wrote AME's stdout to `<outdir>/ame.tsv` before
+  checking that it was a table, so after raising `AmeError` ("exited 0 but produced no
+  results table") it left AME's stdout there: `5.5.9` for `--version` in `extra`
+  (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
+  result. Stdout is now written only when it is a table, as `run_sea` has done since
+  the same fix. The exception and its message are unchanged.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
