@@ -1050,3 +1050,33 @@ def test_parallel_scan_says_out_loud_that_qvalues_are_absent(
         )
     df = pd.read_csv(merged, sep="\t", comment="#")
     assert df["q-value"].isna().all()
+
+
+# --------------------------------------------------------------------------
+# fimo.py correctness sweep (2026-12-15). Each test was run against the
+# unfixed module and seen to fail for the reason its docstring names.
+# --------------------------------------------------------------------------
+
+
+def test_an_oc_rerun_that_writes_no_table_does_not_return_the_earlier_runs(
+    tmp_path, fake_fimo
+):
+    """The "exited 0 but wrote no fimo.tsv" postcondition checked that the file
+    existed, not that THIS run wrote it. The work dir is fixed by out_tsv's
+    stem, so after one good run its fimo.tsv is still there, and a rerun whose
+    FIMO exits 0 without writing one returned the earlier run's hits as its
+    own. The first run is the positive control."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    assert run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent).read_text() == (
+        REAL_FIMO_OC_ROWS
+    )
+
+    fake_fimo.oc_table = None
+    with pytest.raises(FimoError) as e:
+        run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent)
+    produced = tmp_path / ".hits_fimo_oc" / "fimo.tsv"
+    cmd = " ".join(fake_fimo.argvs[-1])
+    assert str(e.value) == f"fimo exited 0 but wrote no {produced}\n  command: {cmd}"
+    assert not out.exists()
+    assert not produced.exists()

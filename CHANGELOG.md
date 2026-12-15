@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
+  The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
+  `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
+  wrote no fimo.tsv" check only asked whether the file existed. A rerun whose FIMO
+  exited 0 without writing one passed the check with the earlier run's `fimo.tsv` and
+  returned those hits as this run's. That `fimo.tsv` is now removed before FIMO starts,
+  so such a run raises `FimoError` as intended. Nothing else in the work directory is
+  touched.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

@@ -184,6 +184,11 @@ def run_fimo(
         return out_tsv
 
     workdir = out_tsv.parent / f".{out_tsv.stem}_fimo_oc"
+    produced = workdir / "fimo.tsv"
+    # The work dir outlives the run, so an earlier run's fimo.tsv is still in
+    # it. Removed first, the postcondition below can only pass on a table THIS
+    # run wrote.
+    produced.unlink(missing_ok=True)
     cmd = [
         fimo_exe,
         "--oc",
@@ -199,7 +204,6 @@ def run_fimo(
         cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False
     )
     _raise_if_failed(proc, cmd)
-    produced = workdir / "fimo.tsv"
     if not produced.is_file():
         raise FimoError(
             f"fimo exited 0 but wrote no {produced}\n  command: {' '.join(cmd)}"
