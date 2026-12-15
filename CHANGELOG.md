@@ -28,15 +28,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
   result. Stdout is now written only when it is a table, as `run_sea` has done since
   the same fix. The exception and its message are unchanged.
-- **A failed `run_ame(text=False)` no longer leaves the `ame.tsv` AME wrote before
-  failing.** Under `--oc`, AME writes `<outdir>/ame.tsv` itself. When it then exits
-  non-zero, `run_ame` raised `AmeError` but left that file in place. Bioconda AME 5.5.9
-  leaves a 0-byte file there (its HTML template is broken). A header-only file, which
-  is what SEA leaves in the same situation, reads with `read_ame` as "nothing
-  enriched". `ame.tsv` is now removed on every `AmeError` path, in both modes, so a
-  call that raises never leaves one. Exceptions and messages are unchanged. Behaviour
-  change: the `ame.tsv` from a failed `--oc` run is deleted; AME's other files in
-  `outdir` are not touched.
 - **`run_ame` accepts a relative sequence or motif path that starts with `-`.** AME
   reads its inputs positionally and has no `--` separator. A sequence file named
   `-p.fa` (or `./-p.fa`, which `Path` shortens to `-p.fa`) was parsed as options:

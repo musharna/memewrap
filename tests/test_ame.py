@@ -398,35 +398,30 @@ OC_FAILURE_TABLES = {"zero_bytes": "", "header_only": HEADER}
 
 @pytest.mark.parametrize("table", OC_FAILURE_TABLES.values(), ids=OC_FAILURE_TABLES)
 @pytest.mark.parametrize("returncode", [1, 0])
-def test_a_failed_oc_run_leaves_no_table_of_its_own_either(
+def test_an_oc_run_is_judged_by_its_exit_status_and_ames_own_file(
     tmp_path, fake_ame, motif_db, table, returncode
 ):
     """Under --oc AME writes ame.tsv itself, before it fails. A non-zero exit
-    is a failure whatever it wrote; a zero exit with a header-only file is a
-    RESULT (nothing enriched) and must come back, not raise."""
+    raises whatever it wrote, and the earlier run's table is gone; the file
+    left is AME's own, as the 0.3.0 CHANGELOG documents (whether the wrapper
+    should delete it is an open question for the owner). A zero exit with a
+    header-only file is a RESULT, nothing enriched, and comes back."""
     p, c = _fastas(tmp_path)
     out = tmp_path / "ame"
     tsv = out / "ame.tsv"
     fake_ame.stdout = ""
-    good = run_ame(
-        p, motif_db, out, control=c, text=False, meme_bin=fake_ame.exe.parent
-    )
-    assert good.read_text() == REAL_AME_TSV  # positive control
+    run = {"control": c, "text": False, "meme_bin": fake_ame.exe.parent}
+    assert run_ame(p, motif_db, out, **run).read_text() == REAL_AME_TSV  # control
 
     fake_ame.oc_table = table
     fake_ame.returncode = returncode
     if returncode == 0 and table == HEADER:
-        assert (
-            run_ame(
-                p, motif_db, out, control=c, text=False, meme_bin=fake_ame.exe.parent
-            )
-            == tsv
-        )
+        assert run_ame(p, motif_db, out, **run) == tsv
         assert read_ame(tsv).empty
         return
     with pytest.raises(AmeError):
-        run_ame(p, motif_db, out, control=c, text=False, meme_bin=fake_ame.exe.parent)
-    assert not tsv.exists(), f"a failed --oc run left {tsv} holding {table!r}"
+        run_ame(p, motif_db, out, **run)
+    assert tsv.read_text() == table, "the earlier run's table outlived a failed run"
 
 
 def test_a_path_that_starts_with_a_dash_is_not_read_as_an_option(
@@ -688,8 +683,6 @@ def test_oc_mode_agrees_with_text_mode_or_fails_out_loud(
         assert "Template does not contain data section" in str(e), (
             f"ame --oc failed for another reason: {e}"
         )
-        # AME left a 0-byte ame.tsv; a raise must not leave it to be read.
-        assert not (tmp_path / "oc" / "ame.tsv").exists()
         # Said out loud so the run's summary shows WHICH branch was exercised.
         warnings.warn(
             "this MEME install's ame --oc is broken (HTML template); the "
@@ -961,7 +954,7 @@ _OC_TABLES = {
 STALE = REAL_AME_TSV.replace("PLANTED1", "STALE1").encode()
 
 
-def test_a_run_returns_this_runs_table_or_raises_and_leaves_none(
+def test_a_run_returns_this_runs_table_or_raises_and_keeps_no_earlier_one(
     tmp_path, instant_ame, motif_db, monkeypatch
 ):
     """For all 2 x 5 x 6 x 6 x 2 = 720 ways a run can end -- mode, exit status
@@ -970,7 +963,8 @@ def test_a_run_returns_this_runs_table_or_raises_and_leaves_none(
 
     - it returns <outdir>/ame.tsv, AME exited 0, and the file holds exactly the
       table AME produced in this run;
-    - it raises AmeError, and there is no <outdir>/ame.tsv at all.
+    - it raises AmeError, and <outdir>/ame.tsv is absent, or under --oc is
+      the file AME itself wrote in this run, byte for byte.
 
     Never an earlier run's table, never a non-table at the returned path. And
     the wrapper itself writes ame.tsv only with a table after a zero exit:
@@ -1012,7 +1006,10 @@ def test_a_run_returns_this_runs_table_or_raises_and_leaves_none(
             got = run_ame(p, motif_db, out, control=c, text=text, meme_bin=exe.parent)
         except AmeError as e:
             outcomes["raised"] += 1
-            assert not tsv.exists(), case
+            if text or oc is None:
+                assert not tsv.exists(), case
+            else:  # AME's own file from THIS run; see the --oc test above
+                assert tsv.read_bytes() == oc, case
             first = f"ame exited {rc}" if rc else "ame exited 0 but produced no"
             assert str(e).startswith(first), case
             continue

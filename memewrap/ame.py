@@ -111,9 +111,9 @@ def run_ame(
         extra: additional raw flags appended verbatim.
 
     The table is AME's bytes, copied, not decoded: a motif ID that is not UTF-8
-    reaches `ame.tsv` as AME wrote it. Whenever this raises AmeError there is
-    no `outdir/ame.tsv` -- not an earlier run's, and not the partial one AME
-    writes under `--oc` before failing.
+    reaches `ame.tsv` as AME wrote it. A call that raises AmeError never
+    leaves an earlier run's `ame.tsv`; under `--oc` it may leave the one AME
+    itself wrote before failing (0 bytes from bioconda AME 5.5.9).
 
     Raises:
         ValueError: `motifs` is an empty list.
@@ -154,14 +154,6 @@ def run_ame(
     # Bytes, not text=True: the table is copied, never read here, and AME
     # echoes motif IDs and file names byte for byte, which need not be UTF-8.
     proc = subprocess.run(cmd, capture_output=True, check=False)
-    if proc.returncode == 0 and text and proc.stdout.startswith(_HEADER):
-        tsv.write_bytes(proc.stdout)
-    if proc.returncode == 0 and _is_table(tsv):
-        return tsv
-
-    # Under --oc, AME writes ame.tsv itself before it fails (0 bytes from the
-    # bioconda 5.5.9 build; a header-only file would read as "none enriched").
-    tsv.unlink(missing_ok=True)
     stderr = proc.stderr.decode("utf-8", errors="replace").strip()[-2000:]
     if proc.returncode != 0:
         raise AmeError(
@@ -169,11 +161,19 @@ def run_ame(
             f"  command: {' '.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
-    raise AmeError(
-        f"ame exited 0 but produced no results table at {tsv}\n"
-        f"  command: {' '.join(cmd)}\n"
-        f"  stderr: {stderr}"
-    )
+    if text and proc.stdout.startswith(_HEADER):
+        # Written only after a zero exit AND only when it is a table. Stdout
+        # that is not one (`--version` prints "5.5.9") raises below and must
+        # not be left as ame.tsv, where a header behind a blank line would
+        # still parse as a result.
+        tsv.write_bytes(proc.stdout)
+    if not _is_table(tsv):
+        raise AmeError(
+            f"ame exited 0 but produced no results table at {tsv}\n"
+            f"  command: {' '.join(cmd)}\n"
+            f"  stderr: {stderr}"
+        )
+    return tsv
 
 
 _HEADER = b"rank\t"
