@@ -21,7 +21,8 @@ directions, and that is where a locale or a platform shows:
   reason, or in place of a result from a run that succeeded.
 - A FASTA saved by a Windows editor as "UTF-8 with BOM" starts with EF BB BF.
 - `open()` with no `encoding=` uses the locale's codec (Python 3.10-3.14 outside
-  UTF-8 mode), while the package's pandas readers always read UTF-8.
+  UTF-8 mode), while `build_feature_matrix`'s `pd.read_csv` always reads
+  UTF-8: one table, two codecs, in one process.
 
 ## How MEME is replaced
 
@@ -513,8 +514,8 @@ def test_fimo_text_mode_under_a_non_utf8_directory_is_byte_exact(tmp_path, fake_
 @pytest.mark.xfail(
     strict=True,
     raises=UnicodeDecodeError,
-    reason="match_count reads tomtom.tsv with read_tomtom (pandas, strict "
-    "UTF-8); TOMTOM's provenance trailer quotes -oc and the motif paths, so a "
+    reason="match_count reads tomtom.tsv through read_tomtom, which decodes it "
+    "strictly (open() in _table.read_meme_table); TOMTOM's provenance trailer quotes -oc and the motif paths, so a "
     "SUCCESSFUL comparison under a non-UTF-8 directory raises UnicodeDecodeError",
 )
 def test_match_count_under_a_non_utf8_directory_counts(tmp_path, fake_meme):
@@ -638,7 +639,7 @@ def test_a_crlf_fasta_splits_exactly_as_its_lf_twin(tmp_path):
 _CHILD = r"""
 import json, locale, subprocess, sys
 from pathlib import Path
-from memewrap import build_feature_matrix, run_fimo
+from memewrap import build_feature_matrix, read_tomtom, run_fimo
 from memewrap.fimo import merge_fimo_tsvs, split_fasta
 
 # Hex, because this process would decode a non-ASCII argv with its own codec.
@@ -675,6 +676,14 @@ try:
         part = work / "fimo_0.txt"
         part.write_bytes(rows.encode("utf-8"))
         result["out"] = merge_fimo_tsvs([part], work / "fimo.tsv").read_bytes().decode("utf-8")
+    elif case == "read_tomtom":
+        tt = work / "tomtom.tsv"
+        tt.write_bytes((
+            "Query_ID\tTarget_ID\tOptimal_offset\tp-value\tE-value\tq-value\t"
+            "Overlap\tQuery_consensus\tTarget_consensus\tOrientation\n"
+            f"{header}\tPLANTED1\t0\t3.05173e-05\t3.05173e-05\t6.10347e-05\t8\t"
+            "TGTCTCTC\tTGTCTCTC\t+\n").encode("utf-8"))
+        result["out"] = "|".join(read_tomtom(tt)["Query_ID"])
 except Exception as e:
     result["error"] = f"{type(e).__name__}: {e}"
 print(json.dumps(result))
@@ -720,19 +729,23 @@ def _run_in_c_locale(tmp_path: Path, case: str, header: str) -> dict:
 def _expected(case: str, header: str, rows: str) -> str:
     if case == "split_fasta":
         return f">{header}\nACGT\n>s2\nTTTT\n"
+    if case == "read_tomtom":
+        return header  # the one row's Query_ID
     return rows
 
 
-@pytest.mark.parametrize("case", ["run_fimo", "split_fasta", "merge_fimo_tsvs"])
+@pytest.mark.parametrize(
+    "case", ["run_fimo", "split_fasta", "merge_fimo_tsvs", "read_tomtom"]
+)
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="fimo.py's text IO uses open() with the locale codec while the "
-    "package's pandas readers use UTF-8: under a non-UTF-8 locale a UTF-8 "
-    "sequence name raises UnicodeDecodeError here, though build_feature_matrix "
-    "reads the same table",
+    reason="fimo.py's and _table.py's open() calls take the locale codec while "
+    "build_feature_matrix reads UTF-8: under a non-UTF-8 locale a UTF-8 "
+    "sequence or motif name raises UnicodeDecodeError here, though "
+    "build_feature_matrix reads the same table in the same process",
 )
-def test_fimo_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
+def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
     # Positive control: an ASCII sequence name passes through exactly, in the
     # same child, and build_feature_matrix reads the table.
     ok = _run_in_c_locale(tmp_path, case, "s1")
