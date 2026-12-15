@@ -9,6 +9,7 @@ or a wrapper that lost the control set, tends to break only one of them.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import warnings
@@ -117,10 +118,21 @@ def test_a_table_missing_a_declared_column_is_refused_by_name(tmp_path):
 # stdlib's behaviour, not a model of it.
 
 _REAL_RUN = subprocess.run
+# The reply travels as files of BYTES, not as argv strings: SEA copies motif
+# names and file paths into its output byte for byte, and those bytes need not
+# be UTF-8 -- which argv cannot carry. A negative status is a signal, as
+# subprocess reports one.
 _REPLAY = (
-    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
-    "sys.exit(int(sys.argv[3]))"
+    "import os, sys; out, err, rc = sys.argv[1:]; "
+    "sys.stdout.buffer.write(open(out, 'rb').read()); sys.stdout.flush(); "
+    "sys.stderr.buffer.write(open(err, 'rb').read()); sys.stderr.flush(); "
+    "rc = int(rc); os.kill(os.getpid(), -rc) if rc < 0 else sys.exit(rc)"
 )
+
+
+def _as_bytes(reply: str | bytes) -> bytes:
+    return reply if isinstance(reply, bytes) else reply.encode("utf-8")
+
 
 # SEA 5.5.9's whole stderr, exit status 1, for `sea --text ... --m <a FASTA>`.
 REAL_SEA_STDERR_NOT_A_MOTIF_FILE = (
@@ -139,11 +151,11 @@ class FakeSea:
         self.exe = str(self.bin_dir / "sea")
         self.argvs: list[list[str]] = []
         # The reply. Default: `sea --text` succeeding on the fixture corpus.
-        self.stdout = REAL_SEA_TSV
-        self.stderr = ""
+        self.stdout: str | bytes = REAL_SEA_TSV
+        self.stderr: str | bytes = ""
         self.returncode = 0
         # What `sea --oc DIR` leaves as DIR/sea.tsv; None leaves nothing.
-        self.oc_table: str | None = None
+        self.oc_table: str | bytes | None = None
 
     def __call__(self, cmd, **kwargs):
         self.argvs.append(list(cmd))
@@ -153,9 +165,12 @@ class FakeSea:
             assert oc_dir.is_relative_to(self.tmp_path), (
                 f"--oc {oc_dir} escapes the test"
             )
-            (oc_dir / "sea.tsv").write_text(self.oc_table)
+            (oc_dir / "sea.tsv").write_bytes(_as_bytes(self.oc_table))
+        out, err = self.tmp_path / "reply.out", self.tmp_path / "reply.err"
+        out.write_bytes(_as_bytes(self.stdout))
+        err.write_bytes(_as_bytes(self.stderr))
         reply = [sys.executable, "-I", "-c", _REPLAY]
-        reply += [self.stdout, self.stderr, str(self.returncode)]
+        reply += [str(out), str(err), str(self.returncode)]
         return _REAL_RUN(reply, **kwargs)
 
 
@@ -409,6 +424,52 @@ def test_only_the_last_2000_characters_of_stderr_are_carried(
     )
 
 
+# What SEA 5.5.9 prints for a motif file at `lat\xb5/db.meme` (a Linux path is
+# bytes, and this one is latin-1 'µ'), and for a motif whose alt ID is latin-1
+# `Sox\xb5`: both copied byte for byte, neither one UTF-8.
+LATIN1_PATH_STDERR = b"# Loading motifs from file 'lat\xb5/db.meme'\n"
+LATIN1_ALT_ID_TABLE = _as_bytes(REAL_SEA_TSV).replace(
+    b"\talt_PLANTED1\t", b"\tSox\xb5\t"
+)
+
+
+def test_sea_output_that_is_not_utf8_is_kept_not_raised(tmp_path, motif_db, fake_sea):
+    """SEA's stdout and stderr are bytes, and it copies motif names and paths
+    into both unchanged. run_sea decoded them as the locale's text, strictly,
+    so one latin-1 byte in a motif name or a path raised UnicodeDecodeError
+    from a run SEA had completed -- having written no table -- and from a run
+    that failed, in place of SeaError and SEA's complaint."""
+    assert b"\xb5" in LATIN1_ALT_ID_TABLE  # the fixture edit took
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+    kw = {"control": c, "meme_bin": fake_sea.bin_dir}
+    # Positive control: a UTF-8 reply is the table, byte for byte.
+    assert run_sea(p, motif_db, out, **kw).read_bytes() == _as_bytes(REAL_SEA_TSV)
+
+    fake_sea.stdout, fake_sea.stderr = LATIN1_ALT_ID_TABLE, LATIN1_PATH_STDERR
+    tsv = run_sea(p, motif_db, out, **kw)
+    assert tsv.read_bytes() == LATIN1_ALT_ID_TABLE, "SEA's table was not kept as-is"
+    # `--oc`: SEA writes that table itself, and run_sea's check reads it.
+    fake_sea.stdout, fake_sea.oc_table = b"", LATIN1_ALT_ID_TABLE
+    assert run_sea(p, motif_db, out, text=False, **kw) == tsv
+    assert tsv.read_bytes() == LATIN1_ALT_ID_TABLE
+
+    fake_sea.oc_table, fake_sea.returncode = None, 1
+    fake_sea.stderr = (
+        LATIN1_PATH_STDERR + b"FATAL: No alphabet found in motif file(s).\n"
+    )
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, **kw)
+    assert str(e.value) == (
+        "sea exited 1\n"
+        f"  command: {fake_sea.exe} --text --p {p} --n {c} --m {motif_db}\n"
+        # The byte SEA echoed, spelled out rather than lost.
+        "  stderr: # Loading motifs from file 'lat\\xb5/db.meme'\n"
+        "FATAL: No alphabet found in motif file(s)."
+    )
+    assert not tsv.exists()
+
+
 # --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
@@ -555,6 +616,26 @@ def test_sea_accepts_every_option_run_sea_sends(
     # decoy (q ~ 0.99).
     assert sorted(df["DB"]) == sorted([str(motif_db), str(enrichment_db)])
     assert list(df["ID"]) == ["PLANTED1", "PLANTED1"]
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_motif_path_that_is_not_utf8_reaches_sea_and_its_table_comes_back(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """The mocked replies above, checked against the binary: SEA echoes the
+    motif path into stderr and into the table's DB column as the bytes it was
+    given. The run succeeds, so run_sea returns its table."""
+    good = run_sea(primary_fasta, enrichment_db, tmp_path / "a", control=control_fasta)
+    assert good.read_bytes().startswith(b"RANK\t")  # positive control
+
+    db = tmp_path / os.fsdecode(b"lat\xb5") / "db.meme"
+    db.parent.mkdir()
+    db.write_bytes(enrichment_db.read_bytes())
+    tsv = run_sea(primary_fasta, db, tmp_path / "b", control=control_fasta)
+    rows = tsv.read_bytes().splitlines()
+    assert rows[0] == good.read_bytes().splitlines()[0]
+    assert rows[1].split(b"\t")[1:3] == [os.fsencode(db), b"PLANTED1"]
 
 
 @requires_enrichment

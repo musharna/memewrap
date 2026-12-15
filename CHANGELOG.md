@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_sea` no longer raises `UnicodeDecodeError` when SEA's output is not UTF-8.**
+  SEA copies motif names and file paths into its stdout and stderr byte for byte, and
+  `run_sea` decoded both as the locale's text, strictly. One latin-1 byte in a motif's
+  name or in a motif file's path (Linux paths are bytes) raised `UnicodeDecodeError`
+  from a run SEA had completed, with no table written, and from a failed run in place
+  of `SeaError`. `run_sea` now writes SEA's table back byte for byte, and `SeaError`
+  quotes SEA's stderr with such a byte spelled out (`\xb5`). Seen on bioconda SEA
+  5.5.9. `read_sea` still reads the table as text in the locale's encoding, so it
+  raises on such a table.
+
 - **Motif IDs, sequence names and motif-file paths are read back as MEME printed
   them.** `read_tomtom`, `read_sea`, `read_ame` and `build_feature_matrix` read MEME's
   unquoted tables with pandas' CSV defaults, which treat some legal names as syntax.
