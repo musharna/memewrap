@@ -116,3 +116,66 @@ def test_require_returns_self_so_it_can_be_chained(tmp_path):
     p = tmp_path / "db.meme"
     p.write_text(VALID)
     assert verify_meme_db(p).require().n_motifs == 2
+
+
+# --- A header or MOTIF line is one line --------------------------------------
+#
+# Both patterns joined their keyword to the next token with `\s+`, which also
+# matches a newline. So a bare `MEME version` line took the first word of the
+# NEXT line as its version (`'ALPHABET='`), and a bare `MOTIF` line, which has no
+# identifier and so is not a motif, was counted by borrowing the next line's
+# first character. CRLF files were no different: `\s+` eats `\r\n` too.
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_a_bare_MEME_version_line_has_no_version(tmp_path, eol):
+    p = tmp_path / "bare_version.meme"
+    p.write_bytes(
+        eol.join(["MEME version", "", "ALPHABET= ACGT", "", "MOTIF M1 x", ""]).encode()
+    )
+    db = verify_meme_db(p)
+    assert db == MotifDb(path=p, n_motifs=1, meme_version=None, exists=True)
+    assert db.ok is False
+    with pytest.raises(ValueError, match="no 'MEME version' header"):
+        db.require()
+    # Positive control: the same file with its version number is a database.
+    p.write_bytes(
+        eol.join(
+            ["MEME version 4", "", "ALPHABET= ACGT", "", "MOTIF M1 x", ""]
+        ).encode()
+    )
+    assert verify_meme_db(p) == MotifDb(
+        path=p, n_motifs=1, meme_version="4", exists=True
+    )
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_a_bare_MOTIF_line_is_not_counted(tmp_path, eol):
+    p = tmp_path / "bare_motif.meme"
+    lines = [
+        "MEME version 4",
+        "",
+        "MOTIF",  # no identifier: not a motif
+        "letter-probability matrix: alength= 4 w= 1",
+        "0.25 0.25 0.25 0.25",
+        "MOTIF ",  # trailing blank only: still no identifier
+        "",
+        "MOTIF M2 second",  # positive control: a real motif line, counted
+        "letter-probability matrix: alength= 4 w= 1",
+        "0.25 0.25 0.25 0.25",
+        "",
+    ]
+    p.write_bytes(eol.join(lines).encode())
+    assert verify_meme_db(p) == MotifDb(
+        path=p, n_motifs=1, meme_version="4", exists=True
+    )
+
+
+def test_a_tab_still_separates_the_keyword_from_its_value(tmp_path):
+    """Positive control for the fix: horizontal whitespace other than a space
+    is still a separator. Only a line break stops being one."""
+    p = tmp_path / "tabs.meme"
+    p.write_text("MEME version\t5.5.4\n\nMOTIF\tM1\tfirst\nMOTIF  \t M2\n")
+    assert verify_meme_db(p) == MotifDb(
+        path=p, n_motifs=2, meme_version="5.5.4", exists=True
+    )

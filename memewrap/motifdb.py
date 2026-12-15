@@ -25,8 +25,12 @@ from pathlib import Path
 
 __all__ = ["MotifDb", "verify_meme_db"]
 
-_MOTIF_RE = re.compile(r"^MOTIF\s+\S", re.M)
-_VERSION_RE = re.compile(r"^MEME version\s+(\S+)", re.M)
+# The separator is whitespace that is NOT a line break (`[^\S\r\n]`), not `\s`.
+# `\s` matches `\n` too, so a bare `MEME version` line took the next line's first
+# word as its version, and a bare `MOTIF` line (no identifier, so not a motif)
+# was counted by borrowing the next line's first character -- CRLF included.
+_MOTIF_RE = re.compile(r"^MOTIF[^\S\r\n]+\S", re.M)
+_VERSION_RE = re.compile(r"^MEME version[^\S\r\n]+(\S+)", re.M)
 
 
 @dataclass(frozen=True)

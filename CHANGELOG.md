@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`verify_meme_db` reads its header and `MOTIF` lines one line at a time.** Both
+  patterns joined the keyword to its value with `\s+`, which also matches a line
+  break. A bare `MEME version` line therefore reported the next line's first word as
+  the version (`meme_version='ALPHABET='`, so `ok` and `require()` passed a file with
+  no version), and a bare `MOTIF` line, which has no identifier, was counted as a
+  motif, so `n_motifs` and `require(expect_min=...)` overcounted. CRLF files behaved
+  the same way. The separator is now whitespace other than a line break: spaces and
+  tabs work as before, and well-formed databases give the same record.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
