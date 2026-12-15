@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_sea` refuses `extra` given as one string instead of dropping it.**
+  `extra="--noseqs"` was appended as `list(extra)`, eight one-character arguments, and
+  SEA 5.5.9 ignores stray positional arguments and exits 0, so the flags were lost and
+  the run looked fine. A non-empty `str` or `bytes` `extra` now raises `TypeError`
+  before SEA starts. Behaviour change: code that passed a string there, and got a run
+  without those flags, now gets `TypeError`. An empty string still adds nothing.
+
 - **`run_sea(thresh=nan)` raises `ValueError` instead of running with no threshold.**
   NaN fails every comparison, so it passed both of `run_sea`'s range checks and was
   sent as `--thresh nan`, which SEA 5.5.9 takes as no threshold: it reports every

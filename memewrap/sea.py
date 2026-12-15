@@ -134,11 +134,13 @@ def run_sea(
             `outdir/sea.tsv`. False runs `sea --oc outdir`, which also writes
             sites.tsv, sequences.tsv and sea.html -- and fails on MEME builds
             with a broken HTML template; see the module docstring.
-        extra: additional raw flags appended verbatim.
+        extra: additional raw flags appended verbatim, as a list of separate
+            arguments (`["--verbosity", "1"]`).
 
     Raises:
         ValueError: unknown `threshold_on`, `thresh` out of range, or no motif
             files.
+        TypeError: `extra` is a single string rather than a list of them.
         FileNotFoundError: an input file is missing; the message says which.
         MemeToolNotFound: no `sea` executable.
         SeaError: SEA exited non-zero, or produced no table.
@@ -158,6 +160,14 @@ def run_sea(
         raise ValueError(
             f"thresh must be in (0, 1] when threshold_on={threshold_on!r}, "
             f"got {thresh}; only an E-value threshold may exceed 1"
+        )
+    if isinstance(extra, (str, bytes)) and extra:
+        # list() of one would be its characters, which SEA ignores as stray
+        # positional arguments and exits 0: the flags would be lost silently.
+        # An empty one adds nothing, as it always has.
+        raise TypeError(
+            f"extra must be a list of arguments, got a {type(extra).__name__}: "
+            f"{extra!r}; pass [{extra!r}], or split it into separate items"
         )
     primary = Path(primary)
     if not primary.is_file():

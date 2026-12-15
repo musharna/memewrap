@@ -349,6 +349,30 @@ def test_every_option_reaches_the_command_line(
     assert tsv.read_text() == REAL_SEA_TSV, "SEA's own table was overwritten"
 
 
+@pytest.mark.parametrize("extra", ["--noseqs", b"--noseqs"], ids=["str", "bytes"])
+def test_extra_given_as_one_string_is_refused_not_split_into_characters(
+    tmp_path, motif_db, fake_sea, extra
+):
+    """`list("--noseqs")` is eight one-character arguments, and SEA 5.5.9
+    ignores stray positional arguments and exits 0: the flag was dropped and
+    the run looked fine (see test_sea_ignores_stray_positional_arguments)."""
+    p, c = _tiny(tmp_path)
+    out, kw = tmp_path / "o", {"control": c, "meme_bin": fake_sea.bin_dir}
+    with pytest.raises(TypeError, match="extra") as e:
+        run_sea(p, motif_db, out, extra=extra, **kw)
+    assert "a list of arguments" in str(e.value)
+    assert fake_sea.argvs == [], "SEA was launched before the refusal"
+    # Positive control: any sequence of strings reaches the command line whole.
+    base = [fake_sea.exe, "--text", "--p", str(p), "--n", str(c), "--m", str(motif_db)]
+    for legal in (["--noseqs"], ("--noseqs",)):
+        run_sea(p, motif_db, out, extra=legal, **kw)
+        assert fake_sea.argvs[-1] == [*base, "--noseqs"]
+    # ... and an empty one, or None, adds nothing, as before.
+    for nothing in ("", b"", [], None):
+        run_sea(p, motif_db, out, extra=nothing, **kw)
+        assert fake_sea.argvs[-1] == base
+
+
 def test_a_nonzero_exit_is_sea_error_carrying_seas_complaint_and_no_table(
     tmp_path, motif_db, fake_sea
 ):
@@ -652,6 +676,28 @@ def test_a_motif_path_that_is_not_utf8_reaches_sea_and_its_table_comes_back(
     rows = tsv.read_bytes().splitlines()
     assert rows[0] == good.read_bytes().splitlines()[0]
     assert rows[1].split(b"\t")[1:3] == [os.fsencode(db), b"PLANTED1"]
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_sea_ignores_stray_positional_arguments(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """Why run_sea refuses `extra` as one string: what `list(extra)` made of
+    one reaches SEA as single characters, which it accepts and ignores. If this
+    starts failing, SEA has begun to reject them, and the refusal is merely
+    early rather than the only thing standing between a typo and a result."""
+    plain = run_sea(primary_fasta, enrichment_db, tmp_path / "a", control=control_fasta)
+    stray = run_sea(
+        primary_fasta,
+        enrichment_db,
+        tmp_path / "b",
+        control=control_fasta,
+        extra=list("--noseqs"),
+    )
+    # Same table; only the provenance line (the command) differs.
+    rows = [t.read_text().split("\n\n#")[0] for t in (plain, stray)]
+    assert rows[0] == rows[1] and rows[0].count("\n") == 2
 
 
 @requires_enrichment
