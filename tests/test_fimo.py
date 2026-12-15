@@ -1344,3 +1344,18 @@ def test_a_chunk_with_a_lot_to_say_on_stderr_does_not_wait_for_the_chunks_before
         run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent)
     tail = ("x" * 400 + "FATAL: tail")[-400:]
     assert str(e.value) == f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {tail}"
+
+
+def test_a_gene_or_motif_listed_twice_gets_its_scores_in_every_position(tmp_path):
+    """Rows and columns follow gene_ids / motif_ids exactly, so a label vector
+    built alongside them lines up. A repeated ID kept only its LAST position
+    (a dict of id -> index), so every earlier copy read as "no hit" beside a
+    copy that had one. Unrepeated IDs are the positive control."""
+    tsv = tmp_path / "hits.tsv"
+    tsv.write_text(HEADER + _row("M1", "g1", 5) + _row("M2", "g2", 7))
+    X = build_feature_matrix(tsv, ["g1", "g2", "g1"], ["M1", "M2", "M1"])
+    assert X.tolist() == [[5.0, 0.0, 5.0], [0.0, 7.0, 0.0], [5.0, 0.0, 5.0]]
+    assert build_feature_matrix(tsv, ["g1", "g2"], ["M1", "M2"]).tolist() == [
+        [5.0, 0.0],
+        [0.0, 7.0],
+    ]

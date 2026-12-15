@@ -42,6 +42,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   FIMO 5.5.9, 4 chunks took 73 s against 91 s for one process; they now take 24 s,
   with the same rows. Stderr now goes to an unnamed temporary file per chunk, and a
   failed chunk's message still ends with the last 400 characters of it.
+- **`build_feature_matrix` fills every copy of a repeated gene or motif ID.** An ID
+  listed twice in `gene_ids` (or `motif_ids`) kept its scores only in its last
+  position; each earlier copy was all zeros, which reads as "no hit". The matrix is
+  still shaped and ordered exactly as the lists are, and every copy now carries the
+  same scores. Matrices for lists without repeats are unchanged.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

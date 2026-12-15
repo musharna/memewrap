@@ -373,7 +373,8 @@ def build_feature_matrix(
     """(n_genes, n_motifs) matrix of the MAX FIMO score per pair; 0 where no hit.
 
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
-    label vectors stay aligned. A gene or motif absent from the scan is an
+    label vectors stay aligned; an id listed twice has its scores in both
+    places. A gene or motif absent from the scan is an
     all-zero row/column rather than a missing one -- dropping it would silently
     shift every downstream index. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
@@ -386,8 +387,10 @@ def build_feature_matrix(
     treats 0 as a magnitude.
     """
     gene_ids, motif_ids = list(gene_ids), list(motif_ids)
-    idx = {g: i for i, g in enumerate(gene_ids)}
-    mdx = {m: j for j, m in enumerate(motif_ids)}
+    # id -> EVERY position it holds: a repeated id is the same gene or motif in
+    # each row/column it labels, so each copy carries its scores.
+    idx = _positions(gene_ids)
+    mdx = _positions(motif_ids)
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
     try:
@@ -404,5 +407,12 @@ def build_feature_matrix(
         return X
     grp = df.groupby(["sequence_name", "motif_id"], sort=False)["score"].max()
     for (g, m), s in grp.items():
-        X[idx[g], mdx[m]] = s
+        X[np.ix_(idx[g], mdx[m])] = s
     return X
+
+
+def _positions(ids: list) -> dict:
+    out: dict = {}
+    for i, k in enumerate(ids):
+        out.setdefault(k, []).append(i)
+    return out
