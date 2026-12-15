@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import subprocess
 import sys
@@ -810,3 +811,289 @@ def test_a_missing_ame_binary_is_a_setup_error(tmp_path, monkeypatch, motif_db):
     monkeypatch.delenv("MEME_BIN", raising=False)
     with pytest.raises(MemeToolNotFound, match="'ame'"):
         run_ame(s, motif_db, tmp_path / "o", control=s)
+
+
+# --------------------------------------------------------------------------
+# Invariants, table-driven over cross products. hypothesis is not a dev
+# dependency, so the input space is enumerated rather than sampled.
+# --------------------------------------------------------------------------
+#
+# These hold whatever AME does, so AME here is an in-process fake answering
+# with a CompletedProcess: no process per case, and hundreds of cases in well
+# under a second. The keyword arguments it is called with are pinned by the
+# FakeAme tests above, which go through the real subprocess.run.
+
+
+@dataclass
+class InstantAme:
+    """subprocess.run for run_ame, answering at once with a CompletedProcess."""
+
+    returncode: int = 0
+    stdout: bytes = REAL_AME_TSV.encode()
+    oc_table: bytes | None = None  # what AME writes to <oc>/ame.tsv, if anything
+    argvs: list[list[str]] = field(default_factory=list)
+
+    def run(self, cmd, **kwargs):
+        assert kwargs == {"capture_output": True, "check": False}
+        argv = list(cmd)
+        self.argvs.append(argv)
+        if "--oc" in argv and self.oc_table is not None:
+            oc = Path(argv[argv.index("--oc") + 1]) / "ame.tsv"
+            with open(oc, "wb") as fh:  # not Path.write_bytes: see the outcome test
+                fh.write(self.oc_table)
+        stdout = b"" if "--oc" in argv else self.stdout
+        return subprocess.CompletedProcess(argv, self.returncode, stdout, b"")
+
+
+@pytest.fixture
+def instant_ame(fake_ame, monkeypatch):
+    """`fake_ame`'s executable, with subprocess.run replaced by InstantAme."""
+    fake = InstantAme()
+    monkeypatch.setattr(subprocess, "run", fake.run)
+    return fake, fake_ame.exe
+
+
+_OPTION_VALUES = {
+    "method": [None, "fisher", "ranksum"],
+    "scoring": [None, "avg"],
+    "evalue_report_threshold": [None, 0.5, 1e-300, 10],
+    "seed": [None, 0, 7],
+    "extra": [None, [], ["--verbose", "1"]],
+}
+_FLAGS = {
+    "method": "--method",
+    "scoring": "--scoring",
+    "evalue_report_threshold": "--evalue-report-threshold",
+    "seed": "--seed",
+}
+
+
+def test_every_option_combination_builds_one_well_formed_argv(
+    tmp_path, instant_ame, motif_db, enrichment_db
+):
+    """For all 2 x 3 x 2 x 3 x 2 x 4 x 3 x 3 = 2592 combinations of mode,
+    control and options: the mode flag first, each option's flag present
+    exactly when the option is not None and followed by its value, `extra`
+    verbatim, and the inputs last, in order, none of them readable as a flag."""
+    fake, exe = instant_ame
+    p, c = _fastas(tmp_path)
+    names = list(_OPTION_VALUES)
+    for text, control, motifs, *values in itertools.product(
+        (True, False),
+        (c, AME_SHUFFLE, None),
+        ([motif_db], [motif_db, enrichment_db]),
+        *_OPTION_VALUES.values(),
+    ):
+        opts = dict(zip(names, values, strict=True))
+        out = tmp_path / "o"
+        fake.oc_table = REAL_AME_TSV.encode()
+        assert (
+            run_ame(
+                p, motifs, out, control=control, text=text, meme_bin=exe.parent, **opts
+            )
+            == out / "ame.tsv"
+        )
+        argv = fake.argvs.pop()
+        case = f"text={text} control={control} motifs={motifs} {opts}"
+
+        expected = [str(exe), *(["--text"] if text else ["--oc", str(out)])]
+        if control is not None:
+            expected += ["--control", str(control)]
+        for name, flag in _FLAGS.items():
+            if opts[name] is not None:
+                expected += [flag, str(opts[name])]
+        expected += opts["extra"] or []
+        positionals = [str(p), *map(str, motifs)]
+        assert argv == expected + positionals, case
+        for name, flag in _FLAGS.items():
+            assert argv.count(flag) == (opts[name] is not None), case
+        assert not any(a.startswith("-") for a in argv[-len(positionals) :]), case
+
+
+# (relative name, what AME must be handed). A name that cannot be read as a
+# flag is handed over as str(Path(name)); one that can gets "./" in front.
+POSITIONAL_NAMES = [
+    ("p.fa", "p.fa"),
+    ("sub/p.fa", "sub/p.fa"),
+    (
+        "caf\N{LATIN SMALL LETTER E WITH ACUTE} p.fa",
+        "caf\N{LATIN SMALL LETTER E WITH ACUTE} p.fa",
+    ),
+    ("p-.fa", "p-.fa"),
+    ("-p.fa", "./-p.fa"),
+    ("./-p.fa", "./-p.fa"),
+    ("--p.fa", "./--p.fa"),
+    ("-", "./-"),
+    ("--", "./--"),
+    ("--version", "./--version"),
+    ("--shuffle--", "./--shuffle--"),
+    ("-d/p.fa", "./-d/p.fa"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "handed"), POSITIONAL_NAMES, ids=[n for n, _ in POSITIONAL_NAMES]
+)
+def test_every_input_name_reaches_ame_as_the_same_file_and_never_as_a_flag(
+    tmp_path, instant_ame, monkeypatch, name, handed
+):
+    """The name AME is handed opens the very file the caller named. `-` and
+    `--version` included: as a positional AME would read stdin, or print its
+    version and exit 0."""
+    fake, exe = instant_ame
+    monkeypatch.chdir(tmp_path)
+    for f in (Path(name), Path("m") / name):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f">{f}\nACGT\n")
+    run_ame(name, Path("m") / name, "o", control=None, meme_bin=exe.parent)
+
+    seq, motif = fake.argvs.pop()[-2:]
+    assert seq == handed
+    assert motif == str(Path("m") / name)  # cannot start with "-": starts with "m"
+    assert Path(seq).read_text() == Path(name).read_text()
+
+
+_STDOUTS = {
+    "table": REAL_AME_TSV.encode(),
+    "latin1_table": LATIN1_TSV,
+    "header_only": HEADER.encode(),
+    "empty": b"",
+    "version": b"5.5.9\n",
+    "blank_then_table": b"\n" + REAL_AME_TSV.encode(),
+}
+_OC_TABLES = {
+    "absent": None,
+    "table": REAL_AME_TSV.encode(),
+    "latin1_table": LATIN1_TSV,
+    "header_only": HEADER.encode(),
+    "empty": b"",
+    "blank_then_table": b"\n" + REAL_AME_TSV.encode(),
+}
+STALE = REAL_AME_TSV.replace("PLANTED1", "STALE1").encode()
+
+
+def test_a_run_returns_this_runs_table_or_raises_and_leaves_none(
+    tmp_path, instant_ame, motif_db, monkeypatch
+):
+    """For all 2 x 5 x 6 x 6 x 2 = 720 ways a run can end -- mode, exit status
+    (0, 1, 2, a signal, 255), stdout, what --oc left, and whether an earlier
+    run's table was there -- exactly one of:
+
+    - it returns <outdir>/ame.tsv, AME exited 0, and the file holds exactly the
+      table AME produced in this run;
+    - it raises AmeError, and there is no <outdir>/ame.tsv at all.
+
+    Never an earlier run's table, never a non-table at the returned path. And
+    the wrapper itself writes ame.tsv only with a table after a zero exit:
+    removing a bad write afterwards leaves it visible in the meantime, and a
+    write that fails (a full disk) would surface as OSError, not AmeError."""
+    fake, exe = instant_ame
+    p, c = _fastas(tmp_path)
+    writes: list[tuple[str, int, bytes]] = []  # (case, exit status, data)
+    case = ""
+    real_write_bytes = Path.write_bytes
+
+    def recording_write_bytes(self, data):
+        # InstantAme and the stale-table setup write with open(), not this.
+        writes.append((case, fake.returncode, bytes(data)))
+        return real_write_bytes(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", recording_write_bytes)
+    outcomes = {"returned": 0, "raised": 0}
+    for i, (text, rc, (so_id, so), (oc_id, oc), stale) in enumerate(
+        itertools.product(
+            (True, False),
+            (0, 1, 2, -9, 255),
+            _STDOUTS.items(),
+            _OC_TABLES.items(),
+            (True, False),
+        )
+    ):
+        case = f"text={text} rc={rc} stdout={so_id} oc={oc_id} stale={stale}"
+        out = tmp_path / str(i)
+        tsv = out / "ame.tsv"
+        if stale:
+            out.mkdir()
+            with open(tsv, "wb") as fh:
+                fh.write(STALE)
+        fake.returncode, fake.stdout, fake.oc_table = rc, so, oc
+        produced = so if text else oc
+
+        try:
+            got = run_ame(p, motif_db, out, control=c, text=text, meme_bin=exe.parent)
+        except AmeError as e:
+            outcomes["raised"] += 1
+            assert not tsv.exists(), case
+            first = f"ame exited {rc}" if rc else "ame exited 0 but produced no"
+            assert str(e).startswith(first), case
+            continue
+        outcomes["returned"] += 1
+        assert got == tsv, case
+        assert rc == 0, case
+        assert produced is not None and produced.startswith(b"rank\t"), case
+        assert tsv.read_bytes() == produced, case
+
+    # Both halves were reached, so neither block above is vacuous. Returned:
+    # exit 0 with a table in THIS run's channel -- 3 tables (UTF-8, Latin-1,
+    # header-only) x 6 of the other channel x 2 stale, per mode.
+    assert outcomes == {"returned": 72, "raised": 648}
+    for w_case, w_rc, data in writes:
+        assert w_rc == 0 and data.startswith(b"rank\t"), (w_case, data[:20])
+    # Text mode, exit 0, a table on stdout: 3 x 6 x 2. No other write.
+    assert len(writes) == 36
+
+
+_IDS = [
+    "PLANTED1",
+    "007",
+    "1e5",
+    "TRUE",
+    "MA0001.1",
+    "PLANT\N{LATIN CAPITAL LETTER E WITH ACUTE}1",
+    "a b",
+]
+_PVALUES = [0.0, 5e-324, 1e-300, 4.37e-97, 0.05, 1.0]
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 7])
+def test_read_ame_returns_every_row_typed_and_ids_as_written(tmp_path, n):
+    """Rows in, rows out, in order: every shared column typed per AME_DTYPES,
+    IDs that look like numbers or booleans kept as the strings they are, and
+    p-values -- denormals included -- as printed, to within pandas' parser,
+    which is not exact to the last bit (6e-300 reads as 5.999999999999999e-300;
+    AME prints three significant digits). (IDs that pandas
+    reads as missing, "NA" and the like, are not in the pool: see the PR.)"""
+    rows = []
+    for i in range(n):
+        motif_id = _IDS[i % len(_IDS)]
+        pv = _PVALUES[i % len(_PVALUES)]
+        rows.append(
+            [
+                i + 1,
+                "db.meme",
+                motif_id,
+                f"alt_{motif_id}",
+                "TGTCTCTC",
+                repr(pv),
+                repr(min(pv * 3, 1.0)),
+                repr(min(pv * 6, 1.0)),
+                i,
+            ]
+        )
+    header = "rank\tmotif_DB\tmotif_ID\tmotif_alt_ID\tconsensus\tp-value\tadj_p-value\tE-value\ttests\n"
+    body = "".join("\t".join(map(str, r)) + "\n" for r in rows)
+    p = tmp_path / "ame.tsv"
+    p.write_text(
+        header + body + "\n# AME 5.5.9\n# ame --text x.fa y.meme\n", encoding="utf-8"
+    )
+
+    df = read_ame(p)
+    assert {c: str(df[c].dtype) for c in AME_DTYPES} == AME_DTYPES
+    assert len(df) == n
+    assert list(df["rank"]) == [r[0] for r in rows]
+    assert list(df["motif_ID"]) == [r[2] for r in rows]
+    assert list(df["motif_alt_ID"]) == [r[3] for r in rows]
+    exact = {"rel": 1e-12, "abs": 0}  # abs=0: see the first parsing test
+    assert list(df["p-value"]) == pytest.approx([float(r[5]) for r in rows], **exact)
+    assert list(df["E-value"]) == pytest.approx([float(r[7]) for r in rows], **exact)
+    assert list(df["tests"]) == [r[8] for r in rows]
