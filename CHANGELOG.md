@@ -15,6 +15,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   `outdir` to be read as "no motifs found". STREME's output is now decoded as UTF-8
   with undecodable bytes shown as `\xNN`; the run raises `StremeError` carrying the
   message and leaves no `streme.txt`. Seen with bioconda STREME 5.5.9.
+- **`run_streme` refuses an `nmotifs` that is not a whole number instead of silently
+  running a significance-based search.** STREME reads `--nmotifs` as a C integer
+  prefix, so `nmotifs=True`, `0.5`, `nan` or `inf` reached it as text it reads as 0,
+  which means "no count, stop on `--thresh`": a count-based run came back as a
+  significance-based one (4 motifs instead of 1 on the test corpus), and `2.5` ran as
+  2. These now raise `ValueError` ("nmotifs must be a whole number, got ...") before
+  STREME starts. A whole number of any numeric type (`1.0`, `numpy.int64(3)`) is sent
+  as the decimal integer (`--nmotifs 1`, not `--nmotifs 1.0`); STREME's result for it
+  is unchanged. Seen with bioconda STREME 5.5.9.
 
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run

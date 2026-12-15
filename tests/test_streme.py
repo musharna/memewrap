@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from conftest import PLANTED_MOTIF, make_corpus, requires_meme, write_fasta
@@ -225,6 +226,51 @@ def test_invalid_widths_and_counts_are_refused_before_launching(
     out = run_streme(p, c, tmp_path / "out", meme_bin=bindir, **boundary)
     assert out == tmp_path / "out" / "streme.txt"
     assert len(fake_streme.argvs) == 1
+
+
+@pytest.mark.parametrize(
+    "bad", [True, False, 0.5, 2.5, -0.5, float("nan"), float("inf"), "3", np.True_]
+)
+def test_an_nmotifs_that_is_not_a_whole_number_is_refused_before_launching(
+    tmp_path, fake_streme, bad
+):
+    """STREME 5.5.9 reads `--nmotifs` as a C integer prefix: "True", "0.5",
+    "nan" and "inf" read as 0, which means "no count, stop on --thresh", and
+    "2.5" reads as 2. So nmotifs=True or nmotifs=0.5 asked for a count-based run
+    and silently got a significance-based one (4 motifs, not 1, on the conftest
+    corpus) -- the swap this module exists to refuse."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        run_streme(p, c, out, nmotifs=bad, meme_bin=fake_streme.exe.parent)
+    assert str(e.value) == f"nmotifs must be a whole number, got {bad!r}"
+    assert fake_streme.argvs == []
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "good, sent",
+    [
+        (1, "1"),
+        (1.0, "1"),
+        (np.int64(3), "3"),
+        (np.float64(2.0), "2"),
+        (10**6, "1000000"),
+    ],
+)
+def test_a_whole_nmotifs_reaches_streme_as_the_integer_it_reads(
+    tmp_path, fake_streme, good, sent
+):
+    """The positive control for the refusal above: a whole number of any
+    numeric type is sent as the decimal integer STREME parses."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    got = run_streme(p, c, out, nmotifs=good, meme_bin=fake_streme.exe.parent)
+    assert got == out / "streme.txt"
+    assert fake_streme.argvs == [
+        _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(), "--dna",
+              "--nmotifs", sent)
+    ]  # fmt: skip
 
 
 # --------------------------------------------------------------------------
@@ -537,3 +583,17 @@ def test_a_real_streme_run_on_a_non_ascii_letter_raises_stremeerror(
         run_streme(bad, control_fasta, out, nmotifs=1, minw=6, maxw=10)
     assert "ERROR: unknown letter '\\xc2' in sequence 1 of FASTA file." in str(e.value)
     assert not (out / "streme.txt").exists()
+
+
+@requires_meme
+@pytest.mark.meme
+def test_a_float_nmotifs_reaches_real_streme_as_a_count(
+    tmp_path, primary_fasta, control_fasta
+):
+    """nmotifs=1.0 is sent as "1", which STREME reads as a count: one motif,
+    where the significance rule finds four on this corpus."""
+    got = run_streme(
+        primary_fasta, control_fasta, tmp_path / "o", nmotifs=1.0, minw=6, maxw=10
+    )
+    assert _command_line(got).endswith(" --dna --nmotifs 1")
+    assert sum(ln.startswith("MOTIF") for ln in got.read_text().splitlines()) == 1
