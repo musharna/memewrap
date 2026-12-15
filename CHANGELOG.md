@@ -6,6 +6,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`match_count` and `read_tomtom` read motif IDs as TOMTOM writes them.** A motif ID
+  is any non-blank token, and TOMTOM writes it to `tomtom.tsv` verbatim, but
+  `read_tomtom` cut a row at its first `#` (`M#1` read as "M", every later column NaN,
+  its q-value included; a row for `#1` was dropped whole) and read pandas' NA strings
+  ("NA", "null", "None", "nan", ...) as missing. `match_count` dropped all of these
+  motifs from its count, and counted distinct IDs that all look like numbers ("1.1"
+  and "1.10") as one. The table is now read from the lines that hold a tab (TOMTOM's
+  header and rows; its trailer holds none), NA strings are left as text, and
+  `match_count` compares Query_IDs as text. `read_tomtom`'s column types are otherwise
+  unchanged. Seen with bioconda TOMTOM 5.5.9.
+- **`match_count` refuses a NaN `q_thresh` or `tomtom_thresh` with `ValueError`.** NaN
+  passed the `tomtom_thresh >= q_thresh` check (every comparison with it is false): a
+  NaN `q_thresh` returned 0 whatever TOMTOM found, and a NaN `tomtom_thresh` reached
+  TOMTOM as `-thresh nan`.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

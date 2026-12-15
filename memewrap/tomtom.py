@@ -24,6 +24,7 @@ from both query and target.
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 from pathlib import Path
@@ -124,15 +125,27 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
         # Tomtom (Motif Comparison Tool): Version 5.5.9 ...
         # The format of this file is described at ...
 
-    `comment='#'` drops the hash lines and pandas' default `skip_blank_lines`
-    drops the separator, so this is a plain read. The source additionally called
-    `dropna(subset=["Query_ID"])` to clear a phantom NaN row; mutation testing
-    showed that removing it changes nothing on real output, so it is not carried
-    over. `test_the_trailing_comment_block_is_dropped` still asserts the
-    phantom row is absent -- the behaviour is what matters, and pandas' handling
-    of it is a dependency detail that could change.
+    A motif ID is any non-blank token and TOMTOM writes it verbatim, so the
+    trailer is not dropped with `comment='#'`: that cut the row `M#1\\t...` to
+    "M", every later column NaN, its q-value included, and dropped a row whose
+    ID starts with "#" whole. The table is the lines that hold a tab: the header
+    and every row hold nine, the blank line and the trailer none. For the same
+    reason pandas' default NA strings are off: a motif named "NA" (or "null",
+    "None", ...) is that name, not a missing value. Numeric columns still read
+    as numbers.
+
+    Column types are otherwise pandas' inference, so IDs that all look like
+    numbers read as numbers; `match_count` reads Query_ID as text.
     """
-    return pd.read_csv(tsv, sep="\t", comment="#")
+    return _read_table(tsv)
+
+
+def _read_table(tsv: str | os.PathLike, dtype: dict | None = None) -> pd.DataFrame:
+    lines = Path(tsv).read_text(encoding="utf-8").split("\n")
+    rows = [line for line in lines if "\t" in line]
+    return pd.read_csv(
+        io.StringIO("\n".join(rows)), sep="\t", keep_default_na=False, dtype=dtype
+    )
 
 
 def match_count(
@@ -171,6 +184,11 @@ def match_count(
     `outdir` defaults to a directory beside the query, named for the target, so
     repeated calls with one query and many targets do not overwrite each other.
     """
+    for name, value in (("q_thresh", q_thresh), ("tomtom_thresh", tomtom_thresh)):
+        # NaN is the one number unequal to itself. Every comparison with it is
+        # False, so it would pass the guard below and count nothing.
+        if value != value:
+            raise ValueError(f"{name} is NaN; a threshold must be a number")
     if tomtom_thresh < q_thresh:
         raise ValueError(
             f"tomtom_thresh ({tomtom_thresh}) is below q_thresh ({q_thresh}): "
@@ -188,7 +206,9 @@ def match_count(
     tsv = run_tomtom(
         query, target, outdir, thresh=tomtom_thresh, no_ssc=True, meme_bin=meme_bin
     )
-    df = read_tomtom(tsv)
+    # Query_ID as text: inferred as numbers, distinct IDs "1.1" and "1.10"
+    # would both be 1.1 and count once.
+    df = _read_table(tsv, dtype={"Query_ID": str})
     if df.empty:
         return 0
     return int(df.loc[df["q-value"] < q_thresh, "Query_ID"].nunique())

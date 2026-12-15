@@ -712,3 +712,130 @@ def test_the_replayed_tables_are_what_real_tomtom_writes(
     assert rows(run(motif_db, motif_db, "self")) == REAL_TT_SELF_ROWS
     assert rows(run(motif_db, other, "unrelated")) == REAL_TT_UNRELATED_ROWS
     assert rows(run(motif_db, motif_db, "none", thresh=1e-9)) == TT_HEADER
+
+
+# --------------------------------------------------------------------------
+# Motif IDs pandas would misread -- TOMTOM writes them verbatim
+# --------------------------------------------------------------------------
+#
+# A motif ID is any non-blank token its motif file gives it. TOMTOM 5.5.9
+# (bioconda) writes it to tomtom.tsv as given: each table below is what it wrote
+# for the command in its trailer, comparing a file of motifs with itself. The
+# IDs are ones pandas does not read back as written: `#` started a comment
+# mid-row (`comment='#'`), "NA" is in pandas' default NA strings, and IDs that
+# all parse as numbers become floats, where "1.1" and "1.10" are one value.
+
+
+def _hash_rows(qid):
+    return (
+        TT_HEADER
+        + f"{qid}\t{qid}\t0\t3.05173e-05\t3.05173e-05\t6.10347e-05\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+    )
+
+
+REAL_TT_HASH_TSV = _hash_rows("M#1") + _tt_trailer(
+    "-oc o_hash -no-ssc -thresh 1.0 -dist ed -min-overlap 4 hash.meme hash.meme"
+)
+# An ID may START with "#": TOMTOM 5.5.9 reads `MOTIF #1 alt` and writes "#1".
+REAL_TT_LEADING_HASH_TSV = _hash_rows("#1") + _tt_trailer(
+    "-oc o_lead -no-ssc -thresh 1.0 -dist ed -min-overlap 4 lead.meme lead.meme"
+)
+REAL_TT_NA_TSV = (
+    TT_HEADER
+    + "NA\tNA\t0\t3.92898e-05\t3.92898e-05\t7.85796e-05\t8\tGATTACAG\tGATTACAG\t+\n"
+    + _tt_trailer(
+        "-oc o_na -no-ssc -thresh 1.0 -dist ed -min-overlap 4 na.meme na.meme"
+    )
+)
+REAL_TT_NUMERIC_TSV = (
+    TT_HEADER
+    + "1.1\t1.1\t0\t3.05173e-05\t6.10347e-05\t0.000122069\t8\tAAAACCCC\tAAAACCCC\t+\n"
+    + "1.1\t1.10\t0\t0.53526\t1.07052\t1\t8\tAAAACCCC\tAATTCCGG\t-\n"
+    + "1.10\t1.10\t0\t3.05173e-05\t6.10347e-05\t0.000122069\t8\tCCGGAATT\tCCGGAATT\t+\n"
+    + "1.10\t1.1\t0\t0.53526\t1.07052\t0.71368\t8\tCCGGAATT\tGGGGTTTT\t-\n"
+    + _tt_trailer(
+        "-oc o_num -no-ssc -thresh 1.0 -dist ed -min-overlap 4 num.meme num.meme"
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("table", "qid", "q_value"),
+    [
+        (REAL_TT_SELF_TSV, "PLANTED1", 6.10347e-05),  # positive control
+        (REAL_TT_HASH_TSV, "M#1", 6.10347e-05),
+        (REAL_TT_LEADING_HASH_TSV, "#1", 6.10347e-05),
+        (REAL_TT_NA_TSV, "NA", 7.85796e-05),
+    ],
+    ids=["plain", "hash", "leading_hash", "NA"],
+)
+def test_read_tomtom_reads_a_motif_id_as_tomtom_wrote_it(tmp_path, table, qid, q_value):
+    """`M#1` read as "M" with every later column NaN, its q-value included; "NA"
+    read as NaN. Either way the row stopped being a match of that motif."""
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(table)
+    df = read_tomtom(p)
+    assert df["Query_ID"].tolist() == [qid]
+    assert df["Target_ID"].tolist() == [qid]
+    assert df["q-value"].tolist() == [q_value]
+    assert df["Orientation"].tolist() == ["+"]
+
+
+def test_read_tomtom_still_infers_the_type_of_numeric_ids(tmp_path):
+    """Only match_count reads Query_ID as text. read_tomtom's columns keep
+    pandas' inference, so a caller's `df.Query_ID == 1` still works -- and
+    "1.1" and "1.10" still read as one float there."""
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(REAL_TT_NUMERIC_TSV)
+    df = read_tomtom(p)
+    assert df["Query_ID"].dtype == "float64"
+    assert df["Query_ID"].tolist() == [1.1, 1.1, 1.1, 1.1]
+    assert df["q-value"].tolist() == [0.000122069, 1.0, 0.000122069, 0.71368]
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        (REAL_TT_SELF_TSV, 1),  # positive control
+        (REAL_TT_HASH_TSV, 1),
+        (REAL_TT_LEADING_HASH_TSV, 1),
+        (REAL_TT_NA_TSV, 1),
+        (REAL_TT_NUMERIC_TSV, 2),
+    ],
+    ids=["plain", "hash", "leading_hash", "NA", "numeric"],
+)
+def test_match_count_counts_each_motif_tomtom_matched(
+    tmp_path, fake_tomtom, table, expected
+):
+    """Each motif matches itself at q < 1e-3. Unfixed, the count was 0 for
+    `M#1` (its q-value read as NaN), 0 for "#1" (its row read as a comment), 0
+    for "NA" (nunique drops NaN) and 1 for "1.1" and "1.10" (both read as the
+    float 1.1)."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    fake_tomtom.table = table
+    n = match_count(q, t, outdir=tmp_path / "out", meme_bin=fake_tomtom.exe.parent)
+    assert n == expected
+
+
+@pytest.mark.parametrize(
+    ("kw", "name"),
+    [
+        ({"q_thresh": float("nan")}, "q_thresh"),
+        ({"tomtom_thresh": float("nan")}, "tomtom_thresh"),
+        ({"q_thresh": float("nan"), "tomtom_thresh": float("nan")}, "q_thresh"),
+    ],
+    ids=["q_thresh", "tomtom_thresh", "both"],
+)
+def test_a_nan_threshold_is_refused_before_tomtom_runs(tmp_path, fake_tomtom, kw, name):
+    """NaN compares False with everything, so it passed the tomtom_thresh >=
+    q_thresh guard: a NaN q_thresh counted 0 whatever TOMTOM found, and a NaN
+    tomtom_thresh reached TOMTOM as `-thresh nan`."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        match_count(q, t, outdir=out, meme_bin=bindir, **kw)
+    assert str(e.value) == f"{name} is NaN; a threshold must be a number"
+    assert fake_tomtom.argvs == []
+    assert not out.exists()
+
+    assert match_count(q, t, outdir=out, meme_bin=bindir) == 1
