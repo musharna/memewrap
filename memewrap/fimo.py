@@ -157,7 +157,8 @@ def run_fimo(
 
     A run that raises leaves nothing at `out_tsv`: a table from an earlier run
     there is removed before FIMO starts, and the new one is written only after
-    FIMO exits 0.
+    FIMO exits 0. So an `out_tsv` that names `fasta` or `motifs` is refused with
+    ValueError before anything is removed.
     """
     fasta, motifs, out_tsv = Path(fasta), Path(motifs), Path(out_tsv)
     if not fasta.is_file():
@@ -374,9 +375,9 @@ def build_feature_matrix(
 
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
     label vectors stay aligned; an id listed twice has its scores in both
-    places. A gene or motif absent from the scan is an
-    all-zero row/column rather than a missing one -- dropping it would silently
-    shift every downstream index. A scan with no hits at all is an empty file
+    places. A gene or motif absent from the scan is an all-zero row/column
+    rather than a missing one -- dropping it would silently shift every
+    downstream index. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
 
     Note that 0 means "no hit at the scan threshold", not "score zero". FIMO
