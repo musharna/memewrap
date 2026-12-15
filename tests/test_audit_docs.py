@@ -659,19 +659,15 @@ def test_match_count_default_outdirs_do_not_collide_for_one_query_many_targets(
     assert tomtom_oc[0] != tomtom_oc[1], f"both runs wrote to {tomtom_oc[0]}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix lets pandas infer sequence_name's dtype, so "
-    "numeric-looking gene IDs ('007', '4520') are read as ints and every hit "
-    "for them is silently dropped: an all-zero row as if never scanned",
-)
 def test_build_feature_matrix_rows_follow_gene_ids_whatever_they_look_like(
     tmp_path,
 ):
     """Docstring: "Rows and columns follow `gene_ids` / `motif_ids` exactly";
     "A gene or motif absent from the scan is an all-zero row/column". FIMO's
-    sequence_name is the FASTA ID, text, which the caller passes as text."""
+    sequence_name is the FASTA ID, text, which the caller passes as text.
+
+    Found here as a strict xfail; main's c158c5d fixed it first, so it stays as
+    a regression test (it fails on b9a83d8, the code before that fix)."""
     tsv = tmp_path / "fimo.tsv"
     rows = (
         "MA1\talt\t{a}\t1\t8\t+\t12.5\t1e-05\t\tTGTCTCTC\n"
@@ -774,16 +770,12 @@ def test_a_run_tomtom_that_raises_leaves_no_tomtom_tsv(tmp_path, meme):
     assert not (out / "tomtom.tsv").exists(), "an earlier run's table survived"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame writes AME's stdout to ame.tsv before checking it is a table, "
-    "so an exit-0 non-table run raises AmeError yet leaves ame.tsv on disk",
-)
 def test_run_ame_leaves_no_ame_tsv_when_it_raises_as_run_sea_does(tmp_path, meme):
     """ame.py: `tsv.unlink(...)  # as in run_sea: no stale table after a
     failure`; ame docstring: "As for SEA". CHANGELOG [Unreleased] records the
-    same defect fixed in run_sea (`--version` in `extra`)."""
+    same defect fixed in run_sea (`--version` in `extra`). Found here as a
+    strict xfail; main's 2950673 fixed it first, so it stays as a regression
+    test (it fails on b9a83d8, the code before that fix)."""
     fa = _fasta(tmp_path / "in.fa", ["s0"])
     db = tmp_path / "db.meme"
     db.write_text(MEME_DB + _motif("PLANTED1"))
@@ -1076,7 +1068,7 @@ def test_the_readme_dev_install_extra_provides_pytest():
     except PackageNotFoundError:  # pragma: no cover - not installed
         pytest.skip("memewrap is not installed; run `pip install -e .`")
     dev = sorted(r.split(";")[0].strip() for r in reqs if 'extra == "dev"' in r)
-    assert dev == ["pytest>=8", "ruff>=0.6"]
+    assert dev == ["hypothesis>=6.100", "pytest>=8", "ruff>=0.6"]
     runtime = sorted(r for r in reqs if "extra ==" not in r)
     assert runtime == ["numpy>=1.24", "pandas>=2.0"]
 
@@ -1097,7 +1089,7 @@ def _test_functions(path: Path) -> dict[str, ast.FunctionDef]:
 
 def _collected(path: Path) -> int:
     """Items pytest collects from a test module: each test function, times the
-    length of each literal `parametrize` list on it."""
+    number of argvalues in each `parametrize` on it (a list/tuple display)."""
     total = 0
     for fn in _test_functions(path).values():
         n = 1
@@ -1107,7 +1099,14 @@ def _collected(path: Path) -> int:
                 and isinstance(d.func, ast.Attribute)
                 and d.func.attr == "parametrize"
             ):
-                n *= len(ast.literal_eval(d.args[1]))
+                values = d.args[1] if len(d.args) > 1 else None
+                for k in d.keywords:
+                    if k.arg == "argvalues":
+                        values = k.value
+                assert isinstance(values, (ast.List, ast.Tuple)), (
+                    f"{path.name}:{d.lineno}: argvalues is not a literal display"
+                )
+                n *= len(values.elts)
         total += n
     return total
 
@@ -1168,7 +1167,7 @@ def test_the_benchmark_commands_use_flags_run_bench_defines():
     strict=True,
     raises=AssertionError,
     reason="README 'Tests' says '87 tests'; the suite (this file excluded) "
-    "collects 150",
+    "collects 179 as of 2026-12-15",
 )
 def test_the_readme_test_count_is_the_suites():
     files = sorted(p for p in TESTS.glob("test_*.py") if p != THIS_FILE)
