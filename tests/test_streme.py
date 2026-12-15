@@ -9,6 +9,7 @@ the output looks the same either way.
 
 from __future__ import annotations
 
+import math
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from conftest import PLANTED_MOTIF, make_corpus, requires_meme, write_fasta
 from memewrap import MemeToolNotFound, StremeError, run_streme
@@ -484,8 +487,9 @@ def test_exit_zero_over_an_earlier_run_is_an_error_not_the_earlier_result(
 # Invariants, table-driven
 # --------------------------------------------------------------------------
 #
-# hypothesis is not a dev dependency, so each invariant is checked over a
-# seeded sample of a product of edge values. A failure names its case.
+# Each invariant is checked over a seeded sample of a product of the edge
+# values worth naming, so a failure names its case; the Hypothesis tests after
+# them draw the inputs a table would not think of.
 
 _RNG_SEED = 20261215
 
@@ -647,6 +651,73 @@ def test_every_run_returns_this_runs_file_or_raises_and_leaves_none(
     fake_streme.stdout = ""
     assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
     assert fake_streme.argvs == [argv, argv, argv]
+
+
+_FUZZ = settings(
+    max_examples=200,
+    derandomize=True,
+    database=None,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+
+
+@_FUZZ
+@given(
+    n=st.one_of(
+        st.integers(-(10**15), 10**15),
+        st.floats(allow_nan=True, allow_infinity=True),
+        st.booleans(),
+        st.integers(-5, 50).map(float),
+        st.integers(-5, 50).map(np.int64),
+    )
+)
+def test_nmotifs_is_sent_as_the_integer_streme_reads_or_refused(
+    tmp_path, fake_streme, n
+):
+    """For any numeric nmotifs: either STREME is sent the decimal integer
+    equal to it -- text a C integer parse reads back as the same count -- or
+    the call raises ValueError and launches nothing."""
+    fake_streme.argvs.clear()
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    whole = not isinstance(n, bool) and math.isfinite(n) and n == int(n)
+    if not whole or n <= 0:
+        with pytest.raises(ValueError):
+            run_streme(p, c, out, nmotifs=n, meme_bin=fake_streme.exe.parent)
+        assert fake_streme.argvs == []
+        return
+    run_streme(p, c, out, nmotifs=n, meme_bin=fake_streme.exe.parent)
+    (argv,) = fake_streme.argvs
+    assert argv[-2] == "--nmotifs"
+    assert argv[-1].isdigit() and int(argv[-1]) == n
+
+
+@_FUZZ
+@given(
+    err=st.binary(max_size=4000),
+    rc=st.integers(1, 255),
+    txt=st.sampled_from([None, ""]),
+)
+def test_any_failure_output_is_a_stremeerror_carrying_it(
+    tmp_path, fake_streme, err, rc, txt
+):
+    """Whatever bytes STREME prints before a non-zero exit, the run raises
+    StremeError showing the tail of them, and leaves no streme.txt."""
+    fake_streme.argvs.clear()
+    fake_streme.succeed()
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+    fake_streme.streme_txt, fake_streme.returncode = txt, rc
+    fake_streme.stderr = fake_streme.stdout = err
+    with pytest.raises(StremeError) as e:
+        run_streme(p, c, out, meme_bin=bindir)
+    head = f"streme exited {rc}\n  command: "
+    assert str(e.value).startswith(head)
+    assert str(e.value).endswith(f"  stderr: {_stderr_seen(err)}")
+    assert not (out / "streme.txt").exists()
 
 
 # --------------------------------------------------------------------------
