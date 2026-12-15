@@ -28,16 +28,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
   result. Stdout is now written only when it is a table, as `run_sea` has done since
   the same fix. The exception and its message are unchanged.
-- **`run_ame` no longer leaves an `ame.tsv` behind when it raises `AmeError`.** In text
-  mode, when AME exited 0 without printing a table (`--version` in `extra` does this),
-  the wrapper wrote AME's stdout to `<outdir>/ame.tsv` and then raised, saying there was
-  no table at that path. Stdout behind a blank line still parsed with `read_ame` as a
-  result. Under `--oc` (`text=False`), a failed run left the file AME had written before
-  failing. Bioconda AME 5.5.9 leaves a 0-byte file; a header-only file reads as "nothing
-  enriched". Now `ame.tsv` is written only once it is a table, and removed on every
-  `AmeError` path. The exceptions and their messages are unchanged. Behaviour change:
-  under `--oc`, the `ame.tsv` AME wrote during a failed run is deleted. AME's other files
-  in `outdir` are not touched. Seen with bioconda AME 5.5.9.
+- **A failed `run_ame(text=False)` no longer leaves the `ame.tsv` AME wrote before
+  failing.** Under `--oc`, AME writes `<outdir>/ame.tsv` itself. When it then exits
+  non-zero, `run_ame` raised `AmeError` but left that file in place. Bioconda AME 5.5.9
+  leaves a 0-byte file there (its HTML template is broken). A header-only file, which
+  is what SEA leaves in the same situation, reads with `read_ame` as "nothing
+  enriched". `ame.tsv` is now removed on every `AmeError` path, in both modes, so a
+  call that raises never leaves one. Exceptions and messages are unchanged. Behaviour
+  change: the `ame.tsv` from a failed `--oc` run is deleted; AME's other files in
+  `outdir` are not touched.
 - **`run_ame` accepts a relative sequence or motif path that starts with `-`.** AME
   reads its inputs positionally and has no `--` separator. A sequence file named
   `-p.fa` (or `./-p.fa`, which `Path` shortens to `-p.fa`) was parsed as options:
@@ -51,8 +50,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   `AmeError` when it failed. AME's table is now copied to `ame.tsv` as bytes, without
   decoding, so text mode and `--oc` write the same bytes. Stderr is decoded as UTF-8
   with replacement characters, for the `AmeError` message only. A UTF-8 table is
-  unchanged. `read_ame` still decodes `ame.tsv` as UTF-8, so for now a Latin-1 table
-  has to be read with `pandas.read_csv(..., encoding="latin-1")`.
+  unchanged, except that `\r` is no longer translated to `\n` (AME 5.5.9 on Linux
+  prints none). `read_ame` still reads `ame.tsv` as text in the locale's encoding, so
+  under a UTF-8 locale it raises `UnicodeDecodeError` on such a table; the file itself
+  is intact.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
