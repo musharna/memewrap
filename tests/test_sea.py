@@ -234,8 +234,24 @@ def test_an_unknown_threshold_statistic_is_refused(tmp_path, motif_db, fake_sea)
             {"thresh": 1, "threshold_on": "pvalue"},
             ["--thresh", "1", "--pvalue"],
         ),
+        # NaN fails every comparison, so it passed both range checks. SEA 5.5.9
+        # takes `--thresh nan` as no threshold at all: it reports every motif,
+        # the decoy at q = 0.99 included, and exits 0.
+        ({"thresh": float("nan")}, {"thresh": 10}, ["--thresh", "10"]),
+        (
+            {"thresh": float("nan"), "threshold_on": "qvalue"},
+            {"thresh": 0.05, "threshold_on": "qvalue"},
+            ["--thresh", "0.05", "--qvalue"],
+        ),
     ],
-    ids=["zero", "negative", "qvalue-above-1", "pvalue-above-1"],
+    ids=[
+        "zero",
+        "negative",
+        "qvalue-above-1",
+        "pvalue-above-1",
+        "nan",
+        "nan-qvalue",
+    ],
 )
 def test_an_out_of_range_threshold_is_refused_before_launching(
     tmp_path, motif_db, fake_sea, refused, legal, sent

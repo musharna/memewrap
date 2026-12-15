@@ -148,7 +148,9 @@ def run_sea(
             f"threshold_on must be one of {sorted(_THRESHOLD_FLAGS)}, "
             f"got {threshold_on!r}"
         )
-    if thresh is not None and thresh <= 0:
+    # `not thresh > 0`, not `thresh <= 0`: NaN fails both, and SEA takes
+    # `--thresh nan` as no threshold, reporting every motif.
+    if thresh is not None and not thresh > 0:
         raise ValueError(f"thresh must be positive, got {thresh}")
     if thresh is not None and threshold_on != "evalue" and thresh > 1:
         # SEA's own rule. It reports it on stderr and exits non-zero, but only

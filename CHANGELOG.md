@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_sea(thresh=nan)` raises `ValueError` instead of running with no threshold.**
+  NaN fails every comparison, so it passed both of `run_sea`'s range checks and was
+  sent as `--thresh nan`, which SEA 5.5.9 takes as no threshold: it reports every
+  motif, however poor, and exits 0. NaN is now refused as `thresh` out of range, as
+  the docstring says, with the message `thresh must be positive, got nan`.
+
 - **`run_sea` no longer raises `UnicodeDecodeError` when SEA's output is not UTF-8.**
   SEA copies motif names and file paths into its stdout and stderr byte for byte, and
   `run_sea` decoded both as the locale's text, strictly. One latin-1 byte in a motif's
