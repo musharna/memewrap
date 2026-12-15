@@ -7,6 +7,9 @@ stands between that and a scan that finds nothing and reads as a result.
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 import pytest
 
 from memewrap import MotifDb, verify_meme_db
@@ -179,3 +182,82 @@ def test_a_tab_still_separates_the_keyword_from_its_value(tmp_path):
     assert verify_meme_db(p) == MotifDb(
         path=p, n_motifs=2, meme_version="5.5.4", exists=True
     )
+
+
+# --- The file vanishing mid-check --------------------------------------------
+#
+# `verify_meme_db` asked `is_file()` and then opened the path: check-then-act. A
+# file removed (or replaced by a directory) between the two raised from
+# `read_text`, breaking "Does not raise" for exactly the case the record has a
+# field for. The patch below runs the real `is_file` and then performs the
+# change, which is the interleaving a concurrent cleanup or re-download makes.
+
+
+def _change_after_is_file(monkeypatch, target, change):
+    real_is_file = Path.is_file
+
+    def is_file(self):
+        answer = real_is_file(self)
+        if self == target:
+            change(self)
+        return answer
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda p: p.unlink(), id="removed"),
+        pytest.param(lambda p: (p.unlink(), p.mkdir()), id="replaced-by-a-directory"),
+        pytest.param(
+            lambda p: (shutil.rmtree(p.parent), p.parent.write_text("x")),
+            id="parent-replaced-by-a-file",
+        ),
+    ],
+)
+def test_a_file_that_vanishes_after_the_check_is_reported_missing(
+    tmp_path, monkeypatch, change
+):
+    p = tmp_path / "sub" / "db.meme"
+    p.parent.mkdir()
+    p.write_text(VALID)
+    _change_after_is_file(monkeypatch, p, change)
+    db = verify_meme_db(p)
+    assert db == MotifDb(path=p, n_motifs=0, meme_version=None, exists=False)
+    with pytest.raises(FileNotFoundError):
+        db.require()
+
+
+def test_a_file_that_stays_put_is_read_through_the_same_patch(tmp_path, monkeypatch):
+    """Positive control: the patch itself does not make a file look missing."""
+    p = tmp_path / "db.meme"
+    p.write_text(VALID)
+    _change_after_is_file(monkeypatch, p, lambda _p: None)
+    assert verify_meme_db(p) == MotifDb(
+        path=p, n_motifs=2, meme_version="4", exists=True
+    )
+
+
+def test_an_unreadable_file_still_raises_rather_than_reading_as_missing(
+    tmp_path, monkeypatch
+):
+    """The race fix catches "the path no longer names a file" and nothing wider.
+    A PermissionError is not a missing file, and `require`'s "does not exist"
+    would be a lie about it, so it still propagates (see the PR's owner-decision
+    note). Root reads everything, so the refusal is injected at `read_text`."""
+    p = tmp_path / "db.meme"
+    p.write_text(VALID)
+    real_read_text = Path.read_text
+
+    def read_text(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read_text(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    with pytest.raises(PermissionError):
+        verify_meme_db(p)
+    other = tmp_path / "other.meme"  # positive control: other paths still read
+    other.write_text(VALID)
+    assert verify_meme_db(other).ok is True

@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`verify_meme_db` no longer raises when the file disappears while it is checked.**
+  It asked `is_file()` and then read the path, so a file removed, or replaced by a
+  directory, in between (a concurrent cleanup or re-download) raised
+  `FileNotFoundError`, `IsADirectoryError` or `NotADirectoryError` from a function
+  documented not to raise. That case now returns the same `exists=False` record as a
+  path that was never there. Any other read error, such as `PermissionError`, still
+  propagates.
 - **`verify_meme_db` reads its header and `MOTIF` lines one line at a time.** Both
   patterns joined the keyword to its value with `\s+`, which also matches a line
   break. A bare `MEME version` line therefore reported the next line's first word as

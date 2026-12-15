@@ -72,9 +72,18 @@ class MotifDb:
 def verify_meme_db(path: str | os.PathLike) -> MotifDb:
     """Inspect a MEME-format motif database. Does not raise; see `MotifDb.require`."""
     path = Path(path)
+    missing = MotifDb(path=path, n_motifs=0, meme_version=None, exists=False)
+    # `is_file` keeps a FIFO or device from being opened (a FIFO would block the
+    # read forever). It cannot decide `exists` on its own: the path can be
+    # removed, or replaced by a directory, before the read, so the read's own
+    # "no file here" is the answer too. Nothing wider is caught -- an unreadable
+    # file is not a missing one.
     if not path.is_file():
-        return MotifDb(path=path, n_motifs=0, meme_version=None, exists=False)
-    text = path.read_text(errors="replace")
+        return missing
+    try:
+        text = path.read_text(errors="replace")
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return missing
     version = _VERSION_RE.search(text)
     return MotifDb(
         path=path,
