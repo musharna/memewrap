@@ -149,7 +149,19 @@ def run_streme(
     out = outdir / "streme.txt"
     out.unlink(missing_ok=True)
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # STREME copies an offending input byte into its message verbatim ("unknown
+    # letter '\xc2'" for a "µ" in a sequence), so its output need not be UTF-8.
+    # A strict decode raised UnicodeDecodeError from inside subprocess.run: the
+    # complaint was lost and the cleanup below never ran. backslashreplace
+    # keeps the byte visible as itself.
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="backslashreplace",
+        check=False,
+    )
     if proc.returncode != 0:
         # For a bad sequence STREME has already truncated streme.txt to 0 bytes,
         # which reads as "no motifs found".

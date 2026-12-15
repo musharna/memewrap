@@ -33,12 +33,19 @@ from memewrap import StremeError, run_streme
 
 _REAL_RUN = subprocess.run
 
-# The stand-in for STREME: prints the stdout and stderr it is handed, exits with
-# the status it is handed.
+# The stand-in for STREME: writes the stdout and stderr BYTES it is handed (as
+# hex), exits with the status it is handed. Bytes, not text: STREME copies an
+# offending input byte into its message verbatim, so its output need not be
+# valid UTF-8.
 _STUB = (
-    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
-    "sys.exit(int(sys.argv[3]))"
+    "import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1])); "
+    "sys.stderr.buffer.write(bytes.fromhex(sys.argv[2])); sys.exit(int(sys.argv[3]))"
 )
+
+
+def _hex(s: str | bytes) -> str:
+    return (s.encode() if isinstance(s, str) else s).hex()
+
 
 # The opening lines of <oc>/streme.txt from STREME 5.5.9 (`--nmotifs 1` on the
 # conftest corpus). The wrapper does not read the file; tests check that the
@@ -83,8 +90,8 @@ class FakeStreme:
     # as STREME 5.5.9 does for `--text`, `--o elsewhere`, and an option it
     # rejects. By default, a successful run.
     streme_txt: str | None = REAL_STREME_TXT
-    stdout: str = ""
-    stderr: str = ""
+    stdout: str | bytes = ""
+    stderr: str | bytes = ""
     returncode: int = 0
     argvs: list[list[str]] = field(default_factory=list)
 
@@ -95,10 +102,10 @@ class FakeStreme:
             oc = Path(argv[argv.index("--oc") + 1])
             (oc / "streme.txt").write_text(self.streme_txt)
         stub = [sys.executable, "-I", "-S", "-c", _STUB]
-        stub += [self.stdout, self.stderr, str(self.returncode)]
+        stub += [_hex(self.stdout), _hex(self.stderr), str(self.returncode)]
         return _REAL_RUN(stub, **kwargs)
 
-    def fail(self, stderr: str, streme_txt: str | None = "") -> None:
+    def fail(self, stderr: str | bytes, streme_txt: str | None = "") -> None:
         """Answer the next calls as a STREME that exits 1. By default it leaves
         <oc>/streme.txt at 0 bytes, as 5.5.9 does for a bad sequence letter."""
         self.streme_txt, self.stderr, self.returncode = streme_txt, stderr, 1
@@ -330,6 +337,47 @@ def test_a_failed_run_leaves_no_streme_txt_not_even_an_earlier_runs(
     assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
 
 
+# STREME 5.5.9's whole stderr for a primary FASTA whose sequence holds "µ"
+# (UTF-8 C2 B5): it names the first byte alone, so the message is not UTF-8.
+# Exit 1, and <oc>/streme.txt truncated to 0 bytes.
+STREME_NON_ASCII_LETTER = (
+    b"ERROR: unknown letter '\xc2' in sequence 1 of FASTA file.\n"
+    b"ERROR: There was a problem reading the primary sequence file 'bad.fa'.\n"
+)
+
+
+def test_a_non_utf8_stderr_is_a_stremeerror_and_leaves_no_streme_txt(
+    tmp_path, fake_streme
+):
+    """Decoding STREME's stderr strictly raised UnicodeDecodeError from inside
+    subprocess.run: STREME's complaint was lost, the exception was not
+    StremeError, and the 0-byte streme.txt STREME leaves stayed at the output
+    path, to be read as "no motifs found"."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+    fake_streme.fail(STREME_NON_ASCII_LETTER)
+    with pytest.raises(StremeError) as e:
+        run_streme(p, c, out, meme_bin=bindir)
+    argv = _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(), "--dna")
+    # The byte STREME named is shown as itself, not dropped or guessed at.
+    assert str(e.value) == (
+        f"streme exited 1\n  command: {' '.join(argv)}\n  stderr: "
+        "ERROR: unknown letter '\\xc2' in sequence 1 of FASTA file.\n"
+        "ERROR: There was a problem reading the primary sequence file 'bad.fa'."
+    )
+    assert sorted(out.iterdir()) == []
+
+    # Positive control: a successful run whose stdout and stderr are not UTF-8
+    # (STREME echoes sequence names) still returns this run's file.
+    fake_streme.succeed()
+    fake_streme.stdout = b"# seq \xff\xfe\n"
+    fake_streme.stderr = b"# Warning: name '\xe9'\n"
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+
 def test_exit_zero_over_an_earlier_run_is_an_error_not_the_earlier_result(
     tmp_path, fake_streme
 ):
@@ -471,3 +519,21 @@ def test_a_real_streme_run_that_raises_leaves_no_streme_txt_over_a_good_one(
 
     again = run_streme(primary_fasta, control_fasta, out, thresh=0.05, minw=6, maxw=10)
     assert "--thresh 0.05" in _command_line(again)
+
+
+@requires_meme
+@pytest.mark.meme
+def test_a_real_streme_run_on_a_non_ascii_letter_raises_stremeerror(
+    tmp_path, primary_fasta, control_fasta
+):
+    """STREME names the first byte of a non-ASCII letter alone, which is not
+    UTF-8. The run raises StremeError carrying that complaint and leaves no
+    streme.txt over a good run's."""
+    out = tmp_path / "o"
+    run_streme(primary_fasta, control_fasta, out, nmotifs=1, minw=6, maxw=10)
+
+    bad = write_fasta(tmp_path / "bad.fa", [("a", "ACGTµACGTACGT")])
+    with pytest.raises(StremeError) as e:
+        run_streme(bad, control_fasta, out, nmotifs=1, minw=6, maxw=10)
+    assert "ERROR: unknown letter '\\xc2' in sequence 1 of FASTA file." in str(e.value)
+    assert not (out / "streme.txt").exists()

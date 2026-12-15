@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_streme` raises `StremeError`, not `UnicodeDecodeError`, when STREME's output
+  is not UTF-8.** STREME names a bad sequence letter by its first byte alone, so a
+  primary or control FASTA with a non-ASCII character in a sequence (a stray `µ` or
+  curly quote) makes it print `unknown letter '\xc2'`, which is not UTF-8. The strict
+  decode inside `subprocess.run` raised `UnicodeDecodeError`, which dropped STREME's
+  message and skipped the cleanup, so the 0-byte `streme.txt` STREME leaves stayed in
+  `outdir` to be read as "no motifs found". STREME's output is now decoded as UTF-8
+  with undecodable bytes shown as `\xNN`; the run raises `StremeError` carrying the
+  message and leaves no `streme.txt`. Seen with bioconda STREME 5.5.9.
+
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
