@@ -24,6 +24,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   STREME starts. A whole number of any numeric type (`1.0`, `numpy.int64(3)`) is sent
   as the decimal integer (`--nmotifs 1`, not `--nmotifs 1.0`); STREME's result for it
   is unchanged. Seen with bioconda STREME 5.5.9.
+- **`run_streme` no longer creates `outdir` when STREME cannot be found.** The binary
+  was looked up after the output directory (and its parents) had been made, so a
+  `MemeToolNotFound` left a new, empty directory behind, against the docstring's
+  promise that a run refused before launch leaves `outdir` as it was. The exception and
+  its message are unchanged.
 
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run

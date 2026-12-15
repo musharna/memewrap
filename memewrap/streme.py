@@ -104,7 +104,8 @@ def run_streme(
     Once STREME is launched, a run that raises leaves no `streme.txt` in
     `outdir`, not even an earlier run's: it is removed before STREME starts.
     STREME's other outputs there (HTML, XML, TSV) are its own and are not
-    touched. Arguments refused before launch leave `outdir` as it was.
+    touched. Arguments refused before launch, and a STREME that cannot be
+    found, leave `outdir` as it was.
     """
     if nmotifs is not None and thresh is not None:
         raise ValueError(
@@ -135,11 +136,14 @@ def run_streme(
         if not p.is_file():
             raise FileNotFoundError(f"{label} FASTA does not exist: {p}")
 
+    # Resolved before outdir is created: a missing binary is refused before
+    # launch, and such a refusal leaves outdir as it was.
+    streme = find_tool("streme", meme_bin)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
-        str(find_tool("streme", meme_bin)),
+        str(streme),
         "--p",
         str(primary),
         "--n",

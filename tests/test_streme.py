@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from conftest import PLANTED_MOTIF, make_corpus, requires_meme, write_fasta
-from memewrap import StremeError, run_streme
+from memewrap import MemeToolNotFound, StremeError, run_streme
 
 # --------------------------------------------------------------------------
 # STREME mocked at subprocess.run
@@ -179,6 +179,39 @@ def test_nmotifs_and_thresh_cannot_both_be_given(tmp_path, fake_streme):
         got = run_streme(p, c, out, meme_bin=fake_streme.exe.parent, **kwargs)
         assert got == out / "streme.txt"
         assert fake_streme.argvs.pop() == base + flags
+
+
+def test_a_missing_streme_leaves_outdir_as_it_was(tmp_path, fake_streme, monkeypatch):
+    """The docstring promises that a run refused before launch leaves `outdir`
+    as it was. find_tool ran after `outdir.mkdir`, so a missing STREME left a
+    new, empty output directory (and its parents) behind."""
+    p, c = _fastas(tmp_path)
+    empty = tmp_path / "empty_bin"
+    empty.mkdir()
+    monkeypatch.delenv("MEME_BIN", raising=False)
+    monkeypatch.setenv("PATH", str(empty))
+    out = tmp_path / "runs" / "out"
+    with pytest.raises(MemeToolNotFound) as e:
+        run_streme(p, c, out, meme_bin=empty)
+    assert str(e.value).startswith(
+        f"MEME-suite tool 'streme' not found (searched: {empty}, PATH). "
+    )
+    assert not (tmp_path / "runs").exists()
+    assert fake_streme.argvs == []
+
+    # An existing outdir's earlier streme.txt is not touched either.
+    out.mkdir(parents=True)
+    (out / "streme.txt").write_text(REAL_STREME_TXT)
+    with pytest.raises(MemeToolNotFound):
+        run_streme(p, c, out, meme_bin=empty)
+    assert (out / "streme.txt").read_text() == REAL_STREME_TXT
+
+    # Positive control: with STREME found, the same call creates outdir and runs.
+    out2 = tmp_path / "runs2" / "out"
+    assert (
+        run_streme(p, c, out2, meme_bin=fake_streme.exe.parent) == out2 / "streme.txt"
+    )
+    assert len(fake_streme.argvs) == 1
 
 
 def test_each_missing_fasta_is_named(tmp_path, fake_streme):
