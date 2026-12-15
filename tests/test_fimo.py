@@ -1080,3 +1080,36 @@ def test_an_oc_rerun_that_writes_no_table_does_not_return_the_earlier_runs(
     assert str(e.value) == f"fimo exited 0 but wrote no {produced}\n  command: {cmd}"
     assert not out.exists()
     assert not produced.exists()
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["oc", "text"])
+@pytest.mark.parametrize("victim", ["fasta", "motifs"])
+def test_an_out_tsv_that_is_an_input_is_refused_before_the_input_is_deleted(
+    tmp_path, fake_fimo, text, victim
+):
+    """run_fimo removes out_tsv before FIMO starts, and it takes three paths
+    positionally. `run_fimo(fa, "hits.tsv", "jaspar.meme")` -- out_tsv and
+    motifs swapped, with a hits.tsv from an earlier run -- passed both input
+    checks and then deleted the motif database. A symlinked directory reaches
+    the same entry by another name. The call is refused before anything on
+    disk changes. Positive controls: a separate out_tsv, and a symlink TO the
+    input as out_tsv -- removing the link leaves the input whole."""
+    fa, db = _scan_inputs(tmp_path)
+    target = {"fasta": fa, "motifs": db}[victim]
+    before = target.read_bytes()
+    (tmp_path / "linkdir").symlink_to(tmp_path, target_is_directory=True)
+    for out in (target, tmp_path / "linkdir" / target.name):
+        with pytest.raises(ValueError) as e:
+            run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+        assert str(e.value) == (
+            f"out_tsv {out} is the {victim} input; run_fimo would delete it"
+        )
+        assert target.read_bytes() == before
+    assert fake_fimo.argvs == []
+
+    for out in (tmp_path / "hits.tsv", tmp_path / "alias"):
+        if out.name == "alias":
+            out.symlink_to(target)
+        assert run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent) == out
+        assert target.read_bytes() == before
+        assert not out.is_symlink()

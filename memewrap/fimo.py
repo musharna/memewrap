@@ -162,6 +162,15 @@ def run_fimo(
         raise FileNotFoundError(f"FASTA does not exist: {fasta}")
     if not motifs.is_file():
         raise FileNotFoundError(f"motif file does not exist: {motifs}")
+    # out_tsv is unlinked below, so an out_tsv naming an input's directory entry
+    # -- arguments swapped, or the same entry through a symlinked directory --
+    # would delete that input. (A symlink TO an input is a different entry:
+    # unlinking it leaves the input whole.)
+    for role, src in (("fasta", fasta), ("motifs", motifs)):
+        if _dir_entry(out_tsv) == _dir_entry(src):
+            raise ValueError(
+                f"out_tsv {out_tsv} is the {role} input; run_fimo would delete it"
+            )
     out_tsv.parent.mkdir(parents=True, exist_ok=True)
     fimo_exe = str(find_tool("fimo", meme_bin))
     # out_tsv is where the caller reads hits. An earlier run's table left there,
@@ -214,6 +223,15 @@ def run_fimo(
                 continue  # FIMO's trailing provenance comments and blank line
             dst.write(line)
     return out_tsv
+
+
+def _dir_entry(p: Path) -> Path:
+    """The directory entry `p` names: its parent resolved, its own name kept.
+
+    Two paths with the same entry are one file to `unlink`; a symlink and its
+    target are two entries.
+    """
+    return Path(os.path.realpath(p.parent)) / p.name
 
 
 def _raise_if_failed(proc: subprocess.CompletedProcess, cmd: list[str]) -> None:

@@ -14,6 +14,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   returned those hits as this run's. That `fimo.tsv` is now removed before FIMO starts,
   so such a run raises `FimoError` as intended. Nothing else in the work directory is
   touched.
+- **`run_fimo` refuses an `out_tsv` that is one of its inputs instead of deleting it.**
+  `run_fimo` removes `out_tsv` before FIMO starts (so a failed run leaves no table),
+  and takes its three paths positionally: with `out_tsv` and `motifs` swapped and a
+  table from an earlier run in place, both input checks passed and the motif file was
+  deleted. An `out_tsv` that names the FASTA's or the motif file's directory entry
+  (directly, or through a symlinked directory) now raises `ValueError` before anything
+  on disk changes. A symlink *to* an input is still accepted as `out_tsv`: it is
+  replaced, and the input it pointed to is left whole.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)
