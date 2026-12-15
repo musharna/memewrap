@@ -34,6 +34,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (each chunk holds two descriptors) -- or the wait was interrupted (Ctrl-C), every
   chunk already started kept scanning, unwaited, with its output file open. They are
   now killed, reaped and closed before the exception reaches the caller, unchanged.
+- **`run_fimo_parallel` chunks no longer wait on each other's stderr.** Each chunk's
+  stderr was a pipe, read only when the collection loop reached that chunk. FIMO
+  writes about 70 bytes of stderr per motif while it scans, so with more than about
+  900 motifs every chunk after the first filled its 64 KiB pipe and stopped mid-scan
+  until the chunks before it had finished. On 400 sequences x 3,000 motifs with
+  FIMO 5.5.9, 4 chunks took 73 s against 91 s for one process; they now take 24 s,
+  with the same rows. Stderr now goes to an unnamed temporary file per chunk, and a
+  failed chunk's message still ends with the last 400 characters of it.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

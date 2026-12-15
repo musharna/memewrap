@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import warnings
 from pathlib import Path
 from typing import IO
@@ -229,14 +230,13 @@ def run_fimo(
     return out_tsv
 
 
-def _stop(procs: list[tuple[subprocess.Popen, IO[str], Path]]) -> None:
+def _stop(procs: list[tuple[subprocess.Popen, IO[str], IO[str], Path]]) -> None:
     """Kill, reap and close every chunk launched so far."""
-    for p, fh, _ in procs:
+    for p, fh, err, _ in procs:
         p.kill()  # a no-op for a child already reaped
         p.wait()
-        if p.stderr is not None:
-            p.stderr.close()
         fh.close()
+        err.close()
 
 
 def _dir_entry(p: Path) -> Path:
@@ -313,7 +313,7 @@ def run_fimo_parallel(
     chunks = split_fasta(fasta, outdir, n_chunks)
 
     fimo_exe = str(find_tool("fimo", meme_bin))
-    procs: list[tuple[subprocess.Popen, IO[str], Path]] = []
+    procs: list[tuple[subprocess.Popen, IO[str], IO[str], Path]] = []
     try:
         for i, ch in enumerate(chunks):
             o = outdir / f"fimo_{i}.txt"
@@ -323,31 +323,38 @@ def run_fimo_parallel(
             # this iteration. It is closed in the collection loop below, after
             # wait() -- or in the handler, if anything raises first.
             fh = open(o, "w")  # noqa: SIM115
+            # Not a pipe: FIMO writes ~70 bytes of stderr per motif as it scans,
+            # and a pipe is drained only when the loop below reaches its chunk,
+            # so past ~900 motifs a chunk blocks mid-scan until every chunk
+            # before it has finished. An unnamed file never fills.
+            err = tempfile.TemporaryFile("w+")  # noqa: SIM115
             try:
                 p = subprocess.Popen(
                     [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
                     stdout=fh,
-                    stderr=subprocess.PIPE,
-                    text=True,
+                    stderr=err,
                 )
             except BaseException:
                 fh.close()
+                err.close()
                 raise
-            procs.append((p, fh, o))
+            procs.append((p, fh, err, o))
 
         failures = []
         outs: list[Path] = []
-        for p, fh, o in procs:
-            _, err = p.communicate()
+        for p, fh, err, o in procs:
+            p.wait()
             fh.close()
             if p.returncode != 0:
                 # Collect every failure before raising. The source raised on the
                 # first, leaving the remaining children running and unwaited.
+                err.seek(0)
                 failures.append(
-                    f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
+                    f"{o.name} (rc={p.returncode}): {err.read().strip()[-400:]}"
                 )
             else:
                 outs.append(o)
+            err.close()
     except BaseException:
         # A launch that raised (EMFILE once n_chunks meets the open-file limit)
         # or an interrupted wait: every chunk already started would otherwise

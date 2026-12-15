@@ -1167,12 +1167,13 @@ class HangingPopen:
     """`subprocess.Popen` whose chunks are real processes that would run for a
     minute: a chunk the wrapper abandons is still running when the test looks.
     `raise_at` names a chunk whose launch raises instead; `interrupt_at` one
-    whose wait (communicate) raises KeyboardInterrupt."""
+    whose first wait raises KeyboardInterrupt."""
 
     raise_at: str | None = None
     interrupt_at: str | None = None
     procs: list[subprocess.Popen] = field(default_factory=list)
     stdouts: list = field(default_factory=list)
+    stderrs: list = field(default_factory=list)
 
     def popen(self, cmd, **kwargs):
         chunk = Path(cmd[-1]).name
@@ -1181,13 +1182,16 @@ class HangingPopen:
         stub = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(60)"]
         p = _REAL_POPEN(stub, **kwargs)
         if chunk == self.interrupt_at:
+            real_wait = p.wait
 
-            def interrupted(*a, **k):
+            def interrupted_once(*a, **k):
+                p.wait = real_wait
                 raise KeyboardInterrupt
 
-            p.communicate = interrupted
+            p.wait = interrupted_once
         self.procs.append(p)
         self.stdouts.append(kwargs["stdout"])
+        self.stderrs.append(kwargs["stderr"])
         return p
 
 
@@ -1217,7 +1221,7 @@ def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
         # returncode is set only by a wait; this test never waits on them.
         assert [p.returncode for p in hang.procs] == [-9] * len(hang.procs)
         assert all(fh.closed for fh in hang.stdouts)
-        assert all(p.stderr.closed for p in hang.procs)
+        assert all(err.closed for err in hang.stderrs)
         assert not (out / "fimo.tsv").exists()
     finally:
         for p in hang.procs:
@@ -1284,3 +1288,59 @@ def test_a_real_fd_limit_mid_launch_leaves_no_fimo_running(tmp_path):
     assert proc.stdout == "24\n", proc.stderr
     assert len(pids) < 100, "the limit was never reached"
     assert alive == []
+
+
+# chunk_1 writes FIMO's stderr volume for a ~4,000-motif database (70 bytes a
+# motif, measured on 5.5.9), then says it finished. chunk_0 exits 0 once it
+# sees that, or 3 after LIVENESS_S -- a bound on a hang, not a speed budget:
+# unblocked, chunk_1 needs milliseconds.
+LIVENESS_S = 60
+_LOUD = (
+    "import sys; sys.stderr.write('Using motif +MA0001.1 of width 10.\\n' * 7500); "
+    "open(sys.argv[1], 'w').close()"
+)
+_WAITS = (
+    "import os, sys, time\n"
+    "t = time.monotonic() + float(sys.argv[2])\n"
+    "while not os.path.exists(sys.argv[1]):\n"
+    "    if time.monotonic() > t: sys.stderr.write('chunk_1 never finished'); sys.exit(3)\n"
+    "    time.sleep(0.01)\n"
+)
+
+
+def test_a_chunk_with_a_lot_to_say_on_stderr_does_not_wait_for_the_chunks_before_it(
+    tmp_path, fake_popen, monkeypatch
+):
+    """Each chunk's stderr was a pipe, drained only when the collection loop
+    reached that chunk. FIMO writes ~70 bytes of stderr per motif AS IT SCANS,
+    so past ~900 motifs a chunk fills the 64 KiB pipe and blocks mid-scan
+    until every chunk before it has finished: with 3,000 motifs, chunks 1-3
+    sat in pipe_write and 4 "parallel" processes took 73 s against 91 s for
+    one (real FIMO 5.5.9). Here chunk_0 can only finish after chunk_1 has;
+    the positive control is the stderr of a failed chunk, still reported."""
+    fa, db = _corpus(tmp_path, 2, carriers={0, 1})
+    out = tmp_path / "scan"
+    done = tmp_path / "chunk_1.done"
+
+    def popen(cmd, **kwargs):
+        chunk = Path(cmd[-1]).name
+        script, args = {
+            "chunk_0.fa": (_WAITS, [str(done), str(LIVENESS_S)]),
+            "chunk_1.fa": (_LOUD, [str(done)]),
+        }[chunk]
+        return _REAL_POPEN([sys.executable, "-I", "-S", "-c", script, *args], **kwargs)
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", popen)
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(
+            fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent
+        )
+    assert merged.read_text() == ""
+
+    # The stderr of a chunk that fails still reaches the message, its end kept.
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", fake_popen.popen)
+    fake_popen.fail = {"chunk_1.fa": ("x" * 100_000 + "FATAL: tail", 1)}
+    with pytest.warns(UserWarning, match="q-value"), pytest.raises(FimoError) as e:
+        run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent)
+    tail = ("x" * 400 + "FATAL: tail")[-400:]
+    assert str(e.value) == f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {tail}"
