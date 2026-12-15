@@ -1040,18 +1040,23 @@ _IDS = [
     "MA0001.1",
     "PLANT\N{LATIN CAPITAL LETTER E WITH ACUTE}1",
     "a b",
+    # Read as syntax by pandas' defaults until main's memewrap._table (12-14).
+    "NA",
+    "null",
+    "MA#1",
+    '"quoted',
 ]
 _PVALUES = [0.0, 5e-324, 1e-300, 4.37e-97, 0.05, 1.0]
 
 
-@pytest.mark.parametrize("n", [0, 1, 2, 7])
+@pytest.mark.parametrize("n", [0, 1, 2, 11])
 def test_read_ame_returns_every_row_typed_and_ids_as_written(tmp_path, n):
     """Rows in, rows out, in order: every shared column typed per AME_DTYPES,
-    IDs that look like numbers or booleans kept as the strings they are, and
+    IDs that look like numbers, booleans, missing values or syntax kept as
+    the strings they are, and
     p-values -- denormals included -- as printed, to within pandas' parser,
     which is not exact to the last bit (6e-300 reads as 5.999999999999999e-300;
-    AME prints three significant digits). (IDs that pandas
-    reads as missing, "NA" and the like, are not in the pool: see the PR.)"""
+    AME prints three significant digits)."""
     rows = []
     for i in range(n):
         motif_id = _IDS[i % len(_IDS)]
