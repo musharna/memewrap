@@ -481,6 +481,175 @@ def test_exit_zero_over_an_earlier_run_is_an_error_not_the_earlier_result(
 
 
 # --------------------------------------------------------------------------
+# Invariants, table-driven
+# --------------------------------------------------------------------------
+#
+# hypothesis is not a dev dependency, so each invariant is checked over a
+# seeded sample of a product of edge values. A failure names its case.
+
+_RNG_SEED = 20261215
+
+
+def _expected_argv(fake, p, c, out, kw) -> list[str]:
+    """An independent model of run_streme's argv, written from its docstring."""
+    argv = ["--p", p, "--n", c, "--oc", out]
+    argv += ["--minw", kw.get("minw", 8), "--maxw", kw.get("maxw", 15)]
+    if kw.get("dna", True):
+        argv.append("--dna")
+    if kw.get("order") is not None:
+        argv += ["--order", kw["order"]]
+    if kw.get("nmotifs") is not None:
+        argv += ["--nmotifs", int(kw["nmotifs"])]
+    if kw.get("thresh") is not None:
+        argv += ["--thresh", kw["thresh"]]
+    return _argv(fake, *argv, *(kw.get("extra") or ()))
+
+
+def _valid_kwargs() -> list[dict]:
+    widths = [(3, 3), (3, 30), (8, 15), (29, 30), (30, 30)]
+    stops = [{}, {"nmotifs": 1}, {"nmotifs": 1000}, {"nmotifs": 7.0},
+             {"thresh": 1e-12}, {"thresh": 0.05}, {"thresh": 1.0}]  # fmt: skip
+    orders = [None, 0, 2, 5]
+    extras = [None, [], ("--seed", "7"), ["--text"], ["--nmotifs", "2"]]
+    cases = [
+        {"minw": w[0], "maxw": w[1], **s, "order": o, "dna": d, "extra": e}
+        for w in widths for s in stops for o in orders
+        for d in (True, False) for e in extras
+    ]  # fmt: skip
+    import random
+
+    return random.Random(_RNG_SEED).sample(cases, 40)
+
+
+@pytest.mark.parametrize("kw", _valid_kwargs(), ids=repr)
+def test_every_valid_call_sends_the_modelled_argv_and_returns_this_runs_file(
+    tmp_path, fake_streme, kw
+):
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    got = run_streme(p, c, out, meme_bin=fake_streme.exe.parent, **kw)
+    assert got == out / "streme.txt"
+    assert got.read_text() == REAL_STREME_TXT
+    (argv,) = fake_streme.argvs
+    assert argv == _expected_argv(fake_streme, p, c, out, kw)
+    # The wrapper's own flags appear once each, before anything from `extra`;
+    # it never sends both stopping rules itself.
+    own = argv[: len(argv) - len(kw.get("extra") or ())]
+    for flag in ("--p", "--n", "--oc", "--minw", "--maxw"):
+        assert own.count(flag) == 1
+    assert not ("--nmotifs" in own and "--thresh" in own)
+
+
+def _invalid_kwargs() -> list[tuple[dict, str]]:
+    cases: list[tuple[dict, str]] = []
+    for n in (1, 5):
+        for t in (0.0, 0.05, 1.0):
+            cases.append(({"nmotifs": n, "thresh": t}, BOTH_GIVEN))
+    for minw in (-(10**9), -1, 0, 1, 2):
+        cases.append(
+            ({"minw": minw}, f"minw must be >= 3 (STREME's floor), got {minw}")
+        )
+    for minw, maxw in ((4, 3), (15, 14), (30, 8), (10**6, 3)):
+        cases.append(
+            ({"minw": minw, "maxw": maxw}, f"maxw ({maxw}) is below minw ({minw})")
+        )
+    for n in (0, -1, -(10**12), 0.0, -3.0):
+        cases.append(({"nmotifs": n}, f"nmotifs must be positive, got {n}"))
+    for n in (True, 1.5, 1e-300, float("-inf"), "2", [1]):
+        cases.append(({"nmotifs": n}, f"nmotifs must be a whole number, got {n!r}"))
+    return cases
+
+
+@pytest.mark.parametrize("kw, message", _invalid_kwargs(), ids=repr)
+def test_every_refused_call_raises_valueerror_and_touches_nothing(
+    tmp_path, fake_streme, kw, message
+):
+    p, c = _fastas(tmp_path)
+    bindir = fake_streme.exe.parent
+    fresh = tmp_path / "fresh" / "out"
+    with pytest.raises(ValueError) as e:
+        run_streme(p, c, fresh, meme_bin=bindir, **kw)
+    assert str(e.value) == message
+    assert not (tmp_path / "fresh").exists()
+
+    used = tmp_path / "used"
+    assert run_streme(p, c, used, meme_bin=bindir) == used / "streme.txt"
+    with pytest.raises(ValueError):
+        run_streme(p, c, used, meme_bin=bindir, **kw)
+    assert (used / "streme.txt").read_text() == REAL_STREME_TXT
+    assert len(fake_streme.argvs) == 1
+
+
+def _endings() -> list[tuple[int, str | None, bytes]]:
+    """Ways STREME can end: exit status x what it leaves at <oc>/streme.txt x
+    stderr bytes, including bytes that are not UTF-8 and CR line ends."""
+    import random
+
+    rng = random.Random(_RNG_SEED)
+    stderrs = [
+        b"",
+        STREME_BAD_LETTER.encode(),
+        STREME_NON_ASCII_LETTER,
+        b"x\r\ny\rz\n",
+        bytes(range(256)),
+        bytes(rng.randrange(256) for _ in range(3000)),
+        ("µ" * 1500).encode(),
+    ]
+    return [
+        (rc, txt, err)
+        for rc in (0, 1, 2, 255)
+        for txt in (None, "", "MOTIF 1-AAA\n")
+        for err in stderrs
+    ]
+
+
+def _stderr_seen(err: bytes) -> str:
+    """What a StremeError shows of `err`: decoded with undecodable bytes as
+    \\xNN escapes, line ends normalised as text mode does, then the last 2000
+    characters once stripped."""
+    text = err.decode("utf-8", "backslashreplace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.strip()[-2000:]
+
+
+@pytest.mark.parametrize("rc, streme_txt, err", _endings())
+def test_every_run_returns_this_runs_file_or_raises_and_leaves_none(
+    tmp_path, fake_streme, rc, streme_txt, err
+):
+    """Between two good runs into one outdir, a run either returns the file
+    THIS run wrote or raises StremeError and leaves no streme.txt."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "out"
+    bindir = fake_streme.exe.parent
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+
+    fake_streme.streme_txt, fake_streme.returncode = streme_txt, rc
+    fake_streme.stderr = fake_streme.stdout = err
+    argv = _argv(fake_streme, "--p", p, "--n", c, "--oc", out, *_flags(), "--dna")
+    if rc == 0 and streme_txt is not None:
+        got = run_streme(p, c, out, meme_bin=bindir)
+        assert got == out / "streme.txt" and got.read_text() == streme_txt
+    else:
+        with pytest.raises(StremeError) as e:
+            run_streme(p, c, out, meme_bin=bindir)
+        assert not (out / "streme.txt").exists()
+        if rc:
+            assert str(e.value) == (
+                f"streme exited {rc}\n  command: {' '.join(argv)}\n"
+                f"  stderr: {_stderr_seen(err)}"
+            )
+        else:
+            assert str(e.value) == (
+                f"streme exited 0 but wrote no streme.txt in {out} (contents: [])"
+            )
+
+    fake_streme.succeed()
+    fake_streme.stdout = ""
+    assert run_streme(p, c, out, meme_bin=bindir).read_text() == REAL_STREME_TXT
+    assert fake_streme.argvs == [argv, argv, argv]
+
+
+# --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
 
