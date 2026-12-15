@@ -28,6 +28,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   e.g. a truncated or wrong-architecture binary), or Ctrl-C during a scan -- it stayed
   beside `out_tsv`. It is now removed however the run ends; the exception reaches the
   caller unchanged.
+- **A `run_fimo_parallel` scan that raises no longer leaves FIMO processes running.**
+  Chunks are launched one after another and then waited for. If a launch raised --
+  `OSError: [Errno 24] Too many open files` once `n_chunks` meets the open-file limit
+  (each chunk holds two descriptors) -- or the wait was interrupted (Ctrl-C), every
+  chunk already started kept scanning, unwaited, with its output file open. They are
+  now killed, reaped and closed before the exception reaches the caller, unchanged.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

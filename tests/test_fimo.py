@@ -1160,3 +1160,127 @@ def test_an_interrupted_text_run_leaves_no_part_file(tmp_path, fake_fimo, monkey
     monkeypatch.setattr("memewrap.fimo.subprocess.run", fake_fimo.run)
     assert run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent) == out
     assert [n for n in os.listdir(tmp_path) if "hits" in n] == ["hits.tsv"]
+
+
+@dataclass
+class HangingPopen:
+    """`subprocess.Popen` whose chunks are real processes that would run for a
+    minute: a chunk the wrapper abandons is still running when the test looks.
+    `raise_at` names a chunk whose launch raises instead; `interrupt_at` one
+    whose wait (communicate) raises KeyboardInterrupt."""
+
+    raise_at: str | None = None
+    interrupt_at: str | None = None
+    procs: list[subprocess.Popen] = field(default_factory=list)
+    stdouts: list = field(default_factory=list)
+
+    def popen(self, cmd, **kwargs):
+        chunk = Path(cmd[-1]).name
+        if chunk == self.raise_at:
+            raise OSError(24, "Too many open files")
+        stub = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(60)"]
+        p = _REAL_POPEN(stub, **kwargs)
+        if chunk == self.interrupt_at:
+
+            def interrupted(*a, **k):
+                raise KeyboardInterrupt
+
+            p.communicate = interrupted
+        self.procs.append(p)
+        self.stdouts.append(kwargs["stdout"])
+        return p
+
+
+@pytest.mark.parametrize(
+    "hang",
+    [HangingPopen(raise_at="chunk_2.fa"), HangingPopen(interrupt_at="chunk_0.fa")],
+    ids=["launch-raises", "wait-interrupted"],
+)
+def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
+    tmp_path, fake_popen, monkeypatch, hang
+):
+    """Chunks are launched one by one and then waited for. An exception in
+    either loop -- Popen raising EMFILE on chunk 2 (a large n_chunks against
+    the open-file limit; seen for real, see the test below), or Ctrl-C while
+    waiting on chunk 0 -- propagated with every chunk already launched still
+    running, unwaited, its output file open. Each is now killed, reaped and
+    closed, and the exception reaches the caller unchanged. The positive
+    control is the same scan with FIMO answering."""
+    fa, db = _corpus(tmp_path, 4, carriers={0, 1, 2, 3})
+    out = tmp_path / "scan"
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", hang.popen)
+    expected = OSError if hang.raise_at else KeyboardInterrupt
+    with pytest.warns(UserWarning, match="q-value"), pytest.raises(expected):
+        run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    try:
+        assert len(hang.procs) == (2 if hang.raise_at else 4)
+        # returncode is set only by a wait; this test never waits on them.
+        assert [p.returncode for p in hang.procs] == [-9] * len(hang.procs)
+        assert all(fh.closed for fh in hang.stdouts)
+        assert all(p.stderr.closed for p in hang.procs)
+        assert not (out / "fimo.tsv").exists()
+    finally:
+        for p in hang.procs:
+            p.kill()
+            p.wait()
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", fake_popen.popen)
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert merged.read_text() == REAL_FIMO_HEADER + "".join(
+        _hit_row(i) for i in range(4)
+    )
+
+
+_EMFILE_PROBE = """
+import os, resource, sys, warnings
+from pathlib import Path
+from memewrap.fimo import run_fimo_parallel
+d = Path(sys.argv[1])
+resource.setrlimit(resource.RLIMIT_NOFILE, (48, 48))
+warnings.simplefilter("ignore")
+try:
+    run_fimo_parallel(d / "in.fa", d / "db.meme", d / "out", n_chunks=100,
+                      meme_bin=d / "bin")
+except OSError as e:
+    print(e.errno)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_NOFILE is POSIX")
+def test_a_real_fd_limit_mid_launch_leaves_no_fimo_running(tmp_path):
+    """No mock: a real Popen runs out of file descriptors part-way through 100
+    chunks, in a child Python whose limit is 48. Each `fimo` launched before
+    that records its PID and sleeps. Before the fix the child printed 24
+    (EMFILE) with every one of those still running."""
+    import signal
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "fimo"
+    exe.write_text(f"#!/bin/sh\necho $$ >> {tmp_path / 'pids'}\nexec sleep 60\n")
+    exe.chmod(0o755)
+    (tmp_path / "in.fa").write_text("".join(f">s{i}\nACGT\n" for i in range(100)))
+    (tmp_path / "db.meme").write_text("MEME version 4\n")
+    env = {**os.environ, "PYTHONPATH": str(Path(fimo_module.__file__).parents[1])}
+    proc = _REAL_RUN(
+        [sys.executable, "-c", _EMFILE_PROBE, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    # A chunk killed before its shell ran `echo` records nothing.
+    pid_file = tmp_path / "pids"
+    pids = [int(p) for p in pid_file.read_text().split()] if pid_file.exists() else []
+    alive = []
+    for pid in pids:
+        try:
+            os.kill(pid, 0)
+            alive.append(pid)
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    assert proc.stdout == "24\n", proc.stderr
+    assert len(pids) < 100, "the limit was never reached"
+    assert alive == []

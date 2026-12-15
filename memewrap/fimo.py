@@ -43,6 +43,7 @@ import os
 import subprocess
 import warnings
 from pathlib import Path
+from typing import IO
 
 import numpy as np
 import pandas as pd
@@ -228,6 +229,16 @@ def run_fimo(
     return out_tsv
 
 
+def _stop(procs: list[tuple[subprocess.Popen, IO[str], Path]]) -> None:
+    """Kill, reap and close every chunk launched so far."""
+    for p, fh, _ in procs:
+        p.kill()  # a no-op for a child already reaped
+        p.wait()
+        if p.stderr is not None:
+            p.stderr.close()
+        fh.close()
+
+
 def _dir_entry(p: Path) -> Path:
     """The directory entry `p` names: its parent resolved, its own name kept.
 
@@ -302,35 +313,47 @@ def run_fimo_parallel(
     chunks = split_fasta(fasta, outdir, n_chunks)
 
     fimo_exe = str(find_tool("fimo", meme_bin))
-    procs = []
-    for i, ch in enumerate(chunks):
-        o = outdir / f"fimo_{i}.txt"
+    procs: list[tuple[subprocess.Popen, IO[str], Path]] = []
+    try:
+        for i, ch in enumerate(chunks):
+            o = outdir / f"fimo_{i}.txt"
 
-        # launched concurrently and each child writes to its own stdout for as
-        # long as it runs, so the file must stay open past the end of this
-        # iteration. It is closed in the collection loop below, after wait().
-        fh = open(o, "w")  # noqa: SIM115
-        p = subprocess.Popen(
-            [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
-            stdout=fh,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        procs.append((p, fh, o))
+            # launched concurrently and each child writes to its own stdout for
+            # as long as it runs, so the file must stay open past the end of
+            # this iteration. It is closed in the collection loop below, after
+            # wait() -- or in the handler, if anything raises first.
+            fh = open(o, "w")  # noqa: SIM115
+            try:
+                p = subprocess.Popen(
+                    [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
+                    stdout=fh,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            except BaseException:
+                fh.close()
+                raise
+            procs.append((p, fh, o))
 
-    failures = []
-    outs: list[Path] = []
-    for p, fh, o in procs:
-        _, err = p.communicate()
-        fh.close()
-        if p.returncode != 0:
-            # Collect every failure before raising. The source raised on the
-            # first, leaving the remaining children running and unwaited.
-            failures.append(
-                f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
-            )
-        else:
-            outs.append(o)
+        failures = []
+        outs: list[Path] = []
+        for p, fh, o in procs:
+            _, err = p.communicate()
+            fh.close()
+            if p.returncode != 0:
+                # Collect every failure before raising. The source raised on the
+                # first, leaving the remaining children running and unwaited.
+                failures.append(
+                    f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
+                )
+            else:
+                outs.append(o)
+    except BaseException:
+        # A launch that raised (EMFILE once n_chunks meets the open-file limit)
+        # or an interrupted wait: every chunk already started would otherwise
+        # keep scanning, unwaited, into a file nothing reads.
+        _stop(procs)
+        raise
     if failures:
         raise FimoError("FIMO chunk(s) failed:\n  " + "\n  ".join(failures))
 
