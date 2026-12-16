@@ -913,8 +913,18 @@ POSITIONAL_NAMES = [
 ]
 
 
+def _ascii_id(name: str) -> str:
+    """A test id pytest keeps as written. A non-ASCII id is escaped in the node
+    id (`caf\\xe9`), and that escaped id selects nothing when handed back to
+    pytest.main -- which mutmut does with every id it recorded, so one such id
+    aborted the whole mutation run (exit 4, 0 mutants checked)."""
+    return "".join(c if c.isascii() else f"U+{ord(c):04X}" for c in name)
+
+
 @pytest.mark.parametrize(
-    ("name", "handed"), POSITIONAL_NAMES, ids=[n for n, _ in POSITIONAL_NAMES]
+    ("name", "handed"),
+    POSITIONAL_NAMES,
+    ids=[_ascii_id(n) for n, _ in POSITIONAL_NAMES],
 )
 def test_every_input_name_reaches_ame_as_the_same_file_and_never_as_a_flag(
     tmp_path, instant_ame, monkeypatch, name, handed
