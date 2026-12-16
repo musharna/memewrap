@@ -402,9 +402,18 @@ EXTRA_CALLS = {
 }
 EXTRA_BUG = (
     "extra given as a str is exploded into one argv entry per character "
-    "(`cmd += list(extra)`); real SEA 5.5.9 exits 0 on extra='--seed 7' and "
-    "returns a table with the seed never applied"
+    "(`cmd += list(extra)`); real AME 5.5.9 exits 1 on extra='--seed 7' with "
+    "its usage text, and real SEA (fixed on main by d78ef47) exited 0 with the "
+    "seed never applied"
 )
+# The refusal main's d78ef47 gave run_sea, whole. STREME and AME have none yet,
+# so for them the test asks only for a TypeError that names `extra`.
+EXTRA_REFUSAL = {
+    "sea": (
+        "extra must be a list of arguments, got a str: '--seed 7'; "
+        "pass ['--seed 7'], or split it into separate items"
+    ),
+}
 
 
 @pytest.mark.parametrize(
@@ -412,7 +421,9 @@ EXTRA_BUG = (
     [
         pytest.param(
             t,
-            marks=pytest.mark.xfail(
+            marks=()
+            if t in EXTRA_REFUSAL
+            else pytest.mark.xfail(
                 strict=True, raises=pytest.fail.Exception, reason=EXTRA_BUG
             ),
         )
@@ -422,7 +433,7 @@ EXTRA_BUG = (
 def test_extra_given_as_one_string_is_refused_not_split_into_characters(
     tmp_path, meme, tool
 ):
-    """streme.py:141-142, sea.py:190-191, ame.py:392-393."""
+    """Open: streme.py:141-142, ame.py:144-145. Fixed: sea.py:164-171."""
     i = _inputs(tmp_path)
     meme.reply = CALLS[tool][1]
     call = EXTRA_CALLS[tool]
@@ -433,9 +444,11 @@ def test_extra_given_as_one_string_is_refused_not_split_into_characters(
     assert argv.count("--seed") == 1
     assert argv[argv.index("--seed") + 1] == "7"
 
-    with pytest.raises(TypeError, match="extra"):
+    with pytest.raises(TypeError, match="extra") as e:
         call(i, tmp_path / "out", meme.bindir, "--seed 7")
     assert len(meme.argvs) == 1, f"launched with {meme.argvs[-1]}"
+    if tool in EXTRA_REFUSAL:
+        assert str(e.value) == EXTRA_REFUSAL[tool]
 
 
 # --------------------------------------------------------------------------
@@ -738,7 +751,7 @@ def test_a_failed_text_scan_names_the_command_and_leaves_no_file(tmp_path, meme)
 def test_an_oc_rerun_that_writes_no_table_raises_rather_than_returning_the_old_one(
     tmp_path, meme
 ):
-    """fimo.py:186-206 -- the stale-output class LESSONS.md records for
+    """fimo.py:187-207 -- the stale-output class LESSONS.md records for
     run_sea, run_fimo's out_tsv, run_tomtom and run_streme, still open in the
     --oc work directory. No real FIMO 5.5.9 invocation with run_fimo's fixed
     argv was found that exits 0 without writing fimo.tsv (an empty motif file
@@ -831,19 +844,11 @@ def test_build_feature_matrix_names_a_missing_table(tmp_path):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "build_feature_matrix lets pandas read sequence_name as int, so numeric "
-        "sequence names ('1001', '007') match no gene_id and every hit is "
-        "silently dropped to an all-zero matrix"
-    ),
-)
 def test_numeric_sequence_names_keep_their_hits(tmp_path):
-    """fimo.py:339-347. FIMO writes FASTA names verbatim; real FIMO 5.5.9 on
-    `>1001` and `>007` printed both names, and build_feature_matrix on
-    run_fimo's real table returned [[0.], [0.]]. Entrez gene IDs are numeric."""
+    """Regression (fixed on main by 098aff8/c158c5d, fimo.py:339-352). FIMO
+    writes FASTA names verbatim; real FIMO 5.5.9 on `>1001` and `>007` printed
+    both names, and build_feature_matrix on run_fimo's real table returned
+    [[0.], [0.]] before the fix. Entrez gene IDs are numeric."""
     row = "PLANTED1\tplanted\t{}\t5\t12\t+\t16\t1.47e-05\t\tTGTCTCTC\n"
     named = _write(
         tmp_path / "named.tsv", FIMO_HEADER + row.format("s1") + row.format("s2")
@@ -869,7 +874,7 @@ def test_numeric_sequence_names_keep_their_hits(tmp_path):
     ),
 )
 def test_a_repeated_gene_id_is_refused_or_filled_not_silently_zeroed(tmp_path):
-    """fimo.py:334. Rows are promised to "follow gene_ids exactly"; a repeated
+    """fimo.py:339. Rows are promised to "follow gene_ids exactly"; a repeated
     id gets a zero row that reads as "no hit". Either refusing the list or
     filling both rows would be correct; returning a zero row is not."""
     tsv = _write(tmp_path / "hits.tsv", FIMO_TEXT)
@@ -979,7 +984,7 @@ def test_sea_failures_carry_the_command_and_seas_complaint(tmp_path, meme):
     ),
 )
 def test_a_failed_oc_run_of_sea_leaves_no_table(tmp_path, meme):
-    """sea.py:193-199. Observed on bioconda MEME 5.5.9: `sea --oc` exits 1 with
+    """sea.py:223-228. Observed on bioconda MEME 5.5.9: `sea --oc` exits 1 with
     the broken-template FATAL and leaves sea.tsv = SEA_HEADER (116 bytes). The
     module docstring names that file as indistinguishable from "nothing was
     enriched"; run_streme removes the file STREME leaves on failure, run_sea
@@ -1058,9 +1063,10 @@ def test_the_wrong_tools_table_is_refused_naming_file_and_columns(
     ),
 )
 def test_an_empty_file_is_refused_naming_it(tmp_path, reader, header):
-    """sea.py:232. Every other refusal of read_enrichment_tsv names the file;
-    a 0-byte table (what `ame --oc` leaves on the broken-template build) is
-    the one shape that reaches the caller without a path."""
+    """sea.py:265 -> _table.py:75-77. Every other refusal of
+    read_enrichment_tsv names the file; a 0-byte table (what `ame --oc` leaves
+    on the broken-template build) is the one shape that reaches the caller
+    without a path."""
     ok = _write(tmp_path / "header_only.tsv", header)
     assert reader(ok).empty  # positive control: a header-only table is a result
 
@@ -1115,19 +1121,11 @@ def test_a_failed_ame_run_carries_the_command_and_ames_complaint(tmp_path, meme)
     assert not good.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_ame(text=True) writes AME's stdout to ame.tsv BEFORE checking it is "
-        "a table, so the AmeError for 'exited 0 but produced no results table' "
-        "leaves that stdout behind as ame.tsv"
-    ),
-)
 def test_an_ame_exit_zero_without_a_table_leaves_no_ame_tsv(tmp_path, meme):
-    """ame.py:403-404. The run_sea bug the CHANGELOG lists as fixed, still in
-    its sibling. Against real AME 5.5.9, run_ame(extra=['--version']) raised
-    AmeError and left ame.tsv containing '5.5.9\\n'."""
+    """Regression (fixed on main by 2950673, ame.py:155-160). Before the fix,
+    run_ame wrote stdout to ame.tsv before checking it was a table: against
+    real AME 5.5.9, run_ame(extra=['--version']) raised AmeError and left
+    ame.tsv containing '5.5.9\\n'."""
     i = _inputs(tmp_path)
     out = tmp_path / "out"
     meme.reply = Reply(stdout=AME_TSV)
@@ -1154,7 +1152,7 @@ def test_an_ame_exit_zero_without_a_table_leaves_no_ame_tsv(tmp_path, meme):
     ),
 )
 def test_a_failed_oc_run_of_ame_leaves_no_table(tmp_path, meme):
-    """ame.py:396-402. Observed on bioconda MEME 5.5.9: `ame --oc` exits 1 with
+    """ame.py:149-154. Observed on bioconda MEME 5.5.9: `ame --oc` exits 1 with
     the broken-template FATAL and leaves a 0-byte ame.tsv (plus ame.html)."""
     i = _inputs(tmp_path)
     out = tmp_path / "out"
