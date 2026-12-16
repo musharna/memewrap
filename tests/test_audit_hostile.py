@@ -578,7 +578,9 @@ def test_run_tomtom_refuses_an_empty_target_list_before_launch(tmp_path, fake):
 
 
 # ==========================================================================
-# Part 2. Bugs. Each is a strict xfail that reproduces it.
+# Part 2. Bugs found by this audit. Each open one is a strict xfail that
+# reproduces it. Tests of bugs since fixed on main run as plain regression
+# tests; the section comment names the fixing commit.
 # ==========================================================================
 
 # --- Bug 1: one non-UTF-8 byte from the binary crashes the wrapper --------
@@ -589,6 +591,9 @@ def test_run_tomtom_refuses_an_empty_target_list_before_launch(tmp_path, fake):
 # copy motif names into their tables. One Latin-1 byte in a FASTA or motif
 # file then surfaces as UnicodeDecodeError instead of a result or the
 # wrapper's own error carrying the binary's reason.
+#
+# run_sea: fixed on main by 743bc9e (keeps SEA's output bytes it cannot
+# decode); its test below is a regression test. The others are open.
 
 _UTF8 = "subprocess text=True decodes the binary's output as strict UTF-8"
 
@@ -696,11 +701,6 @@ def test_fimo_parallel_scan_of_a_latin1_fasta_returns_its_hits(tmp_path, fake):
     assert merged.read_bytes() == FIMO_TEXT_LATIN1_STDOUT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=f"run_sea: {_UTF8}; a Latin-1 motif name in the database crashes the run",
-)
 def test_sea_on_a_database_with_a_latin1_motif_name_returns_its_table(tmp_path, fake):
     p, c, m = _inputs(tmp_path / "in")
     f = fake("sea")
@@ -745,14 +745,11 @@ def test_ame_on_a_database_with_a_latin1_motif_name_returns_its_table(tmp_path, 
 # with one. A motif named `M#1` is legal MEME format, and TOMTOM, SEA and AME
 # all echo it verbatim (captured above), as SEA and AME do the motif file's
 # path in DB / motif_DB, so a directory named `run#2` hits it too.
+#
+# Fixed on main by 098aff8 (identifier columns read as the text MEME
+# printed). These three now run as regression tests.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom: comment='#' truncates rows whose motif ID contains '#'; "
-    "match_count undercounts",
-)
 def test_match_count_counts_a_query_motif_whose_name_contains_a_hash(tmp_path, fake):
     _, _, m = _inputs(tmp_path / "in")
     f = fake("tomtom")
@@ -765,12 +762,6 @@ def test_match_count_counts_a_query_motif_whose_name_contains_a_hash(tmp_path, f
     assert df["q-value"].isna().sum() == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="read_sea: comment='#' truncates a row whose ID contains '#'; the "
-    "int64 TP column then raises",
-)
 def test_read_sea_reads_a_motif_whose_name_contains_a_hash(tmp_path):
     ok, bad = tmp_path / "ok.tsv", tmp_path / "bad.tsv"
     ok.write_bytes(SEA_HASH.replace(b"M#1", b"M1"))
@@ -779,12 +770,6 @@ def test_read_sea_reads_a_motif_whose_name_contains_a_hash(tmp_path):
     assert read_sea(bad)["ID"].tolist() == ["M#1", "DECOY1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="read_ame: comment='#' truncates a row whose motif_ID contains '#'; "
-    "the int64 tests column then raises",
-)
 def test_read_ame_reads_a_motif_whose_name_contains_a_hash(tmp_path):
     ok, bad = tmp_path / "ok.tsv", tmp_path / "bad.tsv"
     ok.write_bytes(AME_HASH.replace(b"M#1", b"M1"))
@@ -824,14 +809,11 @@ def test_run_fimo_keeps_the_hits_of_a_motif_whose_name_starts_with_a_hash(
 # sequence named NA, null, None or nan becomes missing; a sequence named
 # 1001 becomes the integer 1001. sea.py's own comment names the hazard
 # ("inference would already have turned a motif ID of "007" into 7").
+#
+# Fixed on main by 098aff8 (and c158c5d for build_feature_matrix). These
+# four now run as regression tests.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom: a motif named 'NA' parses as NaN and nunique() drops "
-    "it; match_count returns 0",
-)
 def test_match_count_counts_a_query_motif_named_NA(tmp_path, fake):
     _, _, m = _inputs(tmp_path / "in")
     f = fake("tomtom")
@@ -841,11 +823,6 @@ def test_match_count_counts_a_query_motif_named_NA(tmp_path, fake):
     assert match_count(m, m, outdir=tmp_path / "o2", meme_bin=f.bin_dir) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_sea: a motif named 'NA' is read as <NA> in the ID column",
-)
 def test_read_sea_keeps_a_motif_named_NA(tmp_path):
     ok, na = tmp_path / "ok.tsv", tmp_path / "na.tsv"
     ok.write_bytes(SEA_NA.replace(b"\tNA\t", b"\tN1\t"))
@@ -856,12 +833,6 @@ def test_read_sea_keeps_a_motif_named_NA(tmp_path):
     assert ids.iloc[0] == "NA"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix: numeric sequence names parse as int64 and "
-    "match no string gene ID; the matrix is all zeros",
-)
 def test_build_feature_matrix_matches_numeric_sequence_names(tmp_path):
     named = tmp_path / "named.tsv"
     named.write_bytes(FIMO_TEXT_NUMERIC.replace(b"\tplanted\t1", b"\tplanted\tg1"))
@@ -874,12 +845,6 @@ def test_build_feature_matrix_matches_numeric_sequence_names(tmp_path):
     assert X.tolist() == [[16.0]] * 5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix: sequences named 'NA' or 'null' parse as NaN; "
-    "their hits score 0",
-)
 def test_build_feature_matrix_keeps_sequences_named_NA_and_null(tmp_path):
     named = tmp_path / "named.tsv"
     named.write_bytes(
@@ -1091,15 +1056,26 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
 
 
 # --- Bug 8: a str passed as `extra` is split into single characters -------
+#
+# run_sea: fixed on main by d78ef47 (refuses extra given as one string); its
+# case runs as a regression test. run_streme and run_ame are open.
 
-
-@pytest.mark.xfail(
+_STR_EXTRA = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason="extra: `cmd += list(extra)` splits a str into one argv element per "
     "character; the flags never reach the binary as flags",
 )
-@pytest.mark.parametrize("wrapper", ["streme", "sea", "ame"])
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        pytest.param("streme", marks=_STR_EXTRA),
+        "sea",
+        pytest.param("ame", marks=_STR_EXTRA),
+    ],
+)
 def test_a_str_extra_is_refused_or_passed_whole(tmp_path, fake, wrapper):
     """Measured on MEME 5.5.9: STREME and SEA exit 0 and ignore the characters
     (SEA with extra="--thresh 0.001" still reported a motif at E=1.98); AME
@@ -1135,14 +1111,11 @@ def test_a_str_extra_is_refused_or_passed_whole(tmp_path, fake, wrapper):
 
 
 # --- Bug 9: run_ame leaves a non-table stdout behind as ame.tsv -----------
+#
+# Fixed on main by 2950673 (a zero exit without a table leaves no ame.tsv).
+# The test below now runs as a regression test.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame writes AME's stdout to ame.tsv before checking it is a "
-    "table, so the AmeError it then raises leaves that file behind",
-)
 def test_run_ame_leaves_no_ame_tsv_when_a_zero_exit_prints_no_table(tmp_path, fake):
     """`ame --text --version ...` prints `5.5.9` and exits 0 (MEME 5.5.9).
 
