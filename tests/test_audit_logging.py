@@ -408,7 +408,7 @@ _NO_STDERR = (
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="tomtom.py:112 " + _NO_STDERR.format(and_cmd=" and command"),
+                reason="tomtom.py:116 " + _NO_STDERR.format(and_cmd=" and command"),
             ),
         ),
         pytest.param(
@@ -416,7 +416,7 @@ _NO_STDERR = (
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="fimo.py:204 " + _NO_STDERR.format(and_cmd=""),
+                reason="fimo.py:205 " + _NO_STDERR.format(and_cmd=""),
             ),
         ),
         "sea",
@@ -455,10 +455,10 @@ _UNQUOTED = (
     "name, where",
     [
         ("streme", "streme.py:163"),
-        ("tomtom", "tomtom.py:107"),
-        ("sea", "sea.py:197"),
+        ("tomtom", "tomtom.py:111"),
+        ("sea", "sea.py:226"),
         ("ame", "ame.py:152"),
-        ("fimo_oc", "fimo.py:219"),
+        ("fimo_oc", "fimo.py:220"),
     ],
 )
 def test_the_command_in_a_failure_message_is_the_argv_that_ran(
@@ -485,7 +485,7 @@ def test_the_command_in_a_failure_message_is_the_argv_that_ran(
     strict=True,
     raises=AssertionError,
     reason=(
-        "fimo.py:304 a failed chunk is reported as 'fimo_<i>.txt (rc=N)' only: "
+        "fimo.py:305 a failed chunk is reported as 'fimo_<i>.txt (rc=N)' only: "
         "no command, no input chunk path, no directory"
     ),
 )
