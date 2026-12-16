@@ -19,7 +19,9 @@ Three kinds of check:
 
 Tests marked `xfail(strict=True)` reproduce a defect in the current code; each
 reason names it. Each also holds a positive control that passes today, so the
-xfail cannot be satisfied by a broken fixture.
+xfail cannot be satisfied by a broken fixture. The unmarked tests that name a
+commit were xfails when this audit was written, against defects that commit has
+since fixed on main; they stay as regression guards on the same inputs.
 """
 
 from __future__ import annotations
@@ -264,14 +266,11 @@ def test_a_failed_sea_oc_run_leaves_no_header_only_table(tmp_path, fake_sea):
     assert not tsv.exists(), f"a failed run left sea.tsv: {tsv.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_enrichment_tsv (read_sea, read_ame) uses comment='#', which cuts a row at a '#' inside a field",
-)
 def test_a_hash_in_the_motif_file_name_is_read_back_as_written(tmp_path):
-    """SEA's DB column is the motif file's name. pandas' comment='#' drops the
-    rest of a LINE at any '#', not only lines that begin with one, so a motif
-    file named `jaspar#2024.meme` cuts every data row after its DB field."""
+    """SEA's DB column is the motif file's name. With pandas' comment='#', which
+    drops the rest of a LINE at any '#', a motif file named `jaspar#2024.meme`
+    cut every data row after its DB field. Fixed on main by 098aff8 (MEME's
+    identifier columns read as the text MEME printed)."""
     # Positive control: the same table with a '#'-free name reads in full.
     plain = tmp_path / "plain.tsv"
     plain.write_text(SEA_HEADER + SEA_ROWS.format(db="jaspar_2024.meme") + SEA_TRAILER)
@@ -282,7 +281,7 @@ def test_a_hash_in_the_motif_file_name_is_read_back_as_written(tmp_path):
 
     hashed = tmp_path / "hashed.tsv"
     hashed.write_text(SEA_HEADER + SEA_ROWS.format(db="jaspar#2024.meme") + SEA_TRAILER)
-    # Today: ValueError, "Integer column has NA values" -- TP was cut off.
+    # Before 098aff8: ValueError, "Integer column has NA values" -- TP was cut off.
     df = read_sea(hashed)
     assert df["DB"].tolist() == ["jaspar#2024.meme"] * 2
     assert df["ID"].tolist() == ["PLANTED1", "DECOY1"]
@@ -294,15 +293,11 @@ def test_a_hash_in_the_motif_file_name_is_read_back_as_written(tmp_path):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame(text=True) writes non-table stdout to ame.tsv, then raises 'no results table'",
-)
 def test_an_ame_exit_0_without_a_table_leaves_no_ame_tsv(tmp_path, fake_ame):
     """`--version` in `extra` makes AME 5.5.9 print `5.5.9` and exit 0. run_ame
-    writes stdout to ame.tsv BEFORE checking it is a table, raises "produced no
-    results table at <ame.tsv>", and leaves that file there. run_sea fixed this
-    (sea.py: "Written only after a zero exit AND only when it is a table")."""
+    wrote stdout to ame.tsv BEFORE checking it was a table, raised "produced no
+    results table at <ame.tsv>", and left that file there. Fixed on main by
+    2950673, as run_sea already was."""
     p, c, m = _inputs(tmp_path)
     out = tmp_path / "out"
     tsv = out / "ame.tsv"
@@ -439,16 +434,11 @@ def test_an_oc_copy_that_fails_part_way_leaves_no_partial_table(tmp_path, fake_f
         assert out.read_bytes() == latin1_rows
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix reads numeric-looking sequence names as ints; the matrix is silently all zero",
-)
 def test_numeric_looking_sequence_names_are_matched_as_written(tmp_path):
     """FIMO writes sequence_name as the FASTA ID, a string. build_feature_matrix
-    reads the TSV with pandas type inference, so IDs `007`/`008` come back as
-    7/8, match none of the caller's gene_ids, and the matrix is all zero --
-    the "no hits" answer, with no error. read_enrichment_tsv (sea.py) declares
-    its ID dtypes for exactly this; build_feature_matrix does not."""
+    read the TSV with pandas type inference, so IDs `007`/`008` came back as
+    7/8, matched none of the caller's gene_ids, and the matrix was all zero --
+    the "no hits" answer, with no error. Fixed on main by 098aff8/c158c5d."""
 
     def table(a: str, b: str) -> str:
         return (
@@ -573,15 +563,11 @@ def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake_t
     assert read_tomtom(oc_1 / "tomtom.tsv")["Target_ID"].tolist() == ["N1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_tomtom (comment='#') cuts a row at a '#' in a motif ID; match_count silently drops that match",
-)
 def test_a_hash_in_a_target_motif_id_does_not_lose_the_match(tmp_path, fake_tomtom):
     """MEME motif IDs are any non-whitespace string. read_tomtom's comment='#'
-    ends the row at the '#' in Target_ID `MA#1`, every later column is NaN,
-    `NaN < q_thresh` is False, and match_count reports 0 matches for a query
-    TOMTOM matched at q = 6.1e-05. No error is raised."""
+    ended the row at the '#' in Target_ID `MA#1`, every later column was NaN,
+    `NaN < q_thresh` was False, and match_count reported 0 matches for a query
+    TOMTOM matched at q = 6.1e-05, with no error. Fixed on main by 098aff8."""
     bindir = fake_tomtom.exe.parent
     q = _meme_file(tmp_path / "query.meme")
     t = _meme_file(tmp_path / "target.meme")
@@ -599,14 +585,11 @@ def test_a_hash_in_a_target_motif_id_does_not_lose_the_match(tmp_path, fake_tomt
     assert n == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_tomtom infers dtypes, so motif ID '007' is read back as the integer 7",
-)
 def test_read_tomtom_keeps_numeric_looking_motif_ids_as_written(tmp_path):
     """read_sea keeps a motif ID of `007` a string (test_sea.py). read_tomtom
-    reads the same kind of file with inference, so `007` becomes 7 and a join
-    of its Query_ID/Target_ID against the database's motif names finds nothing."""
+    read the same kind of file with inference, so `007` became 7 and a join of
+    its Query_ID/Target_ID against the database's motif names found nothing.
+    Fixed on main by 098aff8."""
     plain = tmp_path / "plain.tsv"
     plain.write_text(_tt_table("PLANTED1", "M007"))  # positive control
     df = read_tomtom(plain)
