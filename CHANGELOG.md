@@ -51,6 +51,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
   result. Stdout is now written only when it is a table, as `run_sea` has done since
   the same fix. The exception and its message are unchanged.
+- **`verify_meme_db` no longer raises when the file disappears while it is checked.**
+  It asked `is_file()` and then read the path, so a file removed, or replaced by a
+  directory, in between (a concurrent cleanup or re-download) raised
+  `FileNotFoundError`, `IsADirectoryError` or `NotADirectoryError` from a function
+  documented not to raise. That case now returns the same `exists=False` record as a
+  path that was never there. Any other read error, such as `PermissionError`, still
+  propagates.
+- **`verify_meme_db` reads its header and `MOTIF` lines one line at a time.** Both
+  patterns joined the keyword to its value with `\s+`, which also matches a line
+  break. A bare `MEME version` line therefore reported the next line's first word as
+  the version (`meme_version='ALPHABET='`, so `ok` and `require()` passed a file with
+  no version), and a bare `MOTIF` line, which has no identifier, was counted as a
+  motif, so `n_motifs` and `require(expect_min=...)` overcounted. CRLF files behaved
+  the same way. The separator is now whitespace other than a line break: spaces and
+  tabs work as before, and well-formed databases give the same record.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

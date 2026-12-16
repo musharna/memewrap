@@ -25,8 +25,12 @@ from pathlib import Path
 
 __all__ = ["MotifDb", "verify_meme_db"]
 
-_MOTIF_RE = re.compile(r"^MOTIF\s+\S", re.M)
-_VERSION_RE = re.compile(r"^MEME version\s+(\S+)", re.M)
+# The separator is whitespace that is NOT a line break (`[^\S\r\n]`), not `\s`.
+# `\s` matches `\n` too, so a bare `MEME version` line took the next line's first
+# word as its version, and a bare `MOTIF` line (no identifier, so not a motif)
+# was counted by borrowing the next line's first character -- CRLF included.
+_MOTIF_RE = re.compile(r"^MOTIF[^\S\r\n]+\S", re.M)
+_VERSION_RE = re.compile(r"^MEME version[^\S\r\n]+(\S+)", re.M)
 
 
 @dataclass(frozen=True)
@@ -68,9 +72,18 @@ class MotifDb:
 def verify_meme_db(path: str | os.PathLike) -> MotifDb:
     """Inspect a MEME-format motif database. Does not raise; see `MotifDb.require`."""
     path = Path(path)
+    missing = MotifDb(path=path, n_motifs=0, meme_version=None, exists=False)
+    # `is_file` keeps a FIFO or device from being opened (a FIFO would block the
+    # read forever). It cannot decide `exists` on its own: the path can be
+    # removed, or replaced by a directory, before the read, so the read's own
+    # "no file here" is the answer too. Nothing wider is caught -- an unreadable
+    # file is not a missing one.
     if not path.is_file():
-        return MotifDb(path=path, n_motifs=0, meme_version=None, exists=False)
-    text = path.read_text(errors="replace")
+        return missing
+    try:
+        text = path.read_text(errors="replace")
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return missing
     version = _VERSION_RE.search(text)
     return MotifDb(
         path=path,
