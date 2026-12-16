@@ -46,6 +46,7 @@ from memewrap import (
     run_streme,
     run_tomtom,
 )
+import memewrap.fimo as fimo_module
 from memewrap.fimo import NO_QVALUES_IN_TEXT_MODE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -296,7 +297,14 @@ def test_the_parallel_scan_warns_once_per_call_at_the_callers_line(
     assert [(w.category, str(w.message)) for w in caught] == [
         (UserWarning, NO_QVALUES_IN_TEXT_MODE)
     ] * 2
-    assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
+    where = (caught[0].filename, caught[0].lineno)
+    # Never the line in memewrap that raises it (what stacklevel=1 would give).
+    assert Path(where[0]).resolve() != Path(fimo_module.__file__).resolve()
+    # Under mutmut a trampoline frame (site-packages/mutmut/...) sits between
+    # this test and run_fimo_parallel, and stacklevel=2 then names that frame,
+    # so the exact caller line is only observable when the trampoline is absent.
+    if "mutmut" not in Path(where[0]).parts:
+        assert where == (__file__, call_line)
     assert capfd.readouterr() == ("", "")
 
     # Negative control: the single-process default mode HAS q-values, and
