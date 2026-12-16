@@ -10,7 +10,10 @@ does not patch `socket` for the rest of the session.
 Tests marked `xfail(strict=True)` reproduce a bug in the current code. Each
 asserts its positive control FIRST, so the xfail is reached only after the
 legitimate path has been shown to work, and each names `raises=AssertionError`
-so a crash for another reason does not count as the expected failure.
+so a crash for another reason does not count as the expected failure. Four of
+this audit's findings were fixed on main while it was open (098aff8: ID columns
+read as text; b22e731: run_sea refuses NaN); their tests stay, unmarked, as
+regression tests.
 """
 
 from __future__ import annotations
@@ -95,6 +98,12 @@ def _tt_row(query: str, target: str, q: str) -> str:
 # --------------------------------------------------------------------------
 
 
+_REAL_RUN = subprocess.run
+
+# The stand-in process: prints the stdout it is handed and exits 0.
+_STUB = "import sys; sys.stdout.write(sys.argv[1])"
+
+
 class FakeMeme:
     """`subprocess.run` for every wrapper: records each argv, writes what the
     named tool would write for it, and returns a zero exit.
@@ -102,6 +111,12 @@ class FakeMeme:
     `tomtom_table` is written to <-oc>/tomtom.tsv; STREME gets a minimal
     streme.txt in --oc; FIMO (--oc mode) a one-row fimo.tsv; SEA and AME
     (--text) their 5.5.9 table on stdout.
+
+    The call's own keyword arguments go to the REAL subprocess.run, around a
+    stub process that prints that stdout, as test_tomtom's FakeTomtom does. So
+    text=, encoding=, errors=, capture_output= and stdout= keep their real
+    meaning: a wrapper that changes how it reads the binary's output gets
+    exactly what it would get from the binary, not this class's guess at it.
     """
 
     def __init__(self) -> None:
@@ -129,9 +144,7 @@ class FakeMeme:
             stdout = AME_TSV
         else:  # pragma: no cover - a wrapper launched something unexpected
             raise AssertionError(f"unexpected command {argv}")
-        if kwargs.get("text"):
-            return subprocess.CompletedProcess(argv, 0, stdout, "")
-        return subprocess.CompletedProcess(argv, 0, stdout.encode(), b"")
+        return _REAL_RUN([sys.executable, "-I", "-S", "-c", _STUB, stdout], **kwargs)
 
     def flag(self, name: str) -> str:
         """The value after `name` in the one recorded argv."""
@@ -265,19 +278,12 @@ def test_scores_are_read_to_the_last_printed_digit(tmp_path):
     assert X[:, 0].tolist() == [float(s) for s in scores]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix reads sequence_name/motif_id with dtype "
-    "inference, so numeric-looking ids ('101', '007') become ints and match "
-    "none of the caller's string ids: every hit is dropped, all-zero matrix",
-)
 def test_numeric_looking_sequence_names_keep_their_hits(tmp_path):
     """FIMO's sequence_name is the FASTA header's first word, so peaks named
-    >101, >102 are routine. pandas infers the whole column as int64; the
-    caller's ids are the header strings; `isin` matches nothing and the matrix
-    reads as "no hits". The positive control is the same table with alphabetic
-    names, which gives the exact matrix."""
+    >101, >102 are routine. Read with dtype inference (before 098aff8) the whole
+    column became int64, `isin` matched none of the caller's string ids, and
+    the matrix read as "no hits". The positive control is the same table with
+    alphabetic names, which gives the exact matrix."""
     alpha = tmp_path / "alpha.tsv"
     alpha.write_text(
         FIMO_HEADER + _fimo_row("M1", "g101", "12.5") + _fimo_row("M1", "g007", "7.25")
@@ -353,20 +359,14 @@ def test_match_count_counts_distinct_queries_strictly_below_q_thresh(
     assert meme.flag("-thresh") == "1.0"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom infers dtypes, so numeric-looking motif ids collapse "
-    "('1.1' and '1.10' both parse to 1.1) and match_count undercounts "
-    "distinct query motifs",
-)
 def test_match_count_counts_numeric_looking_query_ids_as_distinct(
     tmp_path, meme, inputs
 ):
     """Motif ids are any non-blank token; '1.1' and '1.10' are two motifs.
-    When every Query_ID in the table looks numeric, pandas parses the column as
-    float and both become 1.1, so nunique() reports one. Positive control: the
-    same two motifs with a letter prefix count as two."""
+    When every Query_ID in the table looks numeric, dtype inference (before
+    098aff8) parsed the column as float and both became 1.1, so nunique()
+    reported one. Positive control: the same two motifs with a letter prefix
+    count as two."""
     meme.tomtom_table = (
         TT_HEADER + _tt_row("m1.1", "T", "1e-4") + _tt_row("m1.10", "T", "1e-4")
     )
@@ -379,16 +379,10 @@ def test_match_count_counts_numeric_looking_query_ids_as_distinct(
     assert match_count(inputs.db, inputs.db, outdir=tmp_path / "b", **kw) == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom returns numeric-looking motif ids as numbers: "
-    "Query_ID '007' comes back as the int 7",
-)
 def test_read_tomtom_returns_motif_ids_as_written(tmp_path):
     """The ids are labels, not quantities; a caller looking up "007" in the
-    frame must find it. Positive control: the numeric columns ARE numbers, read
-    exactly."""
+    frame must find it (before 098aff8 it came back as the int 7). Positive
+    control: the numeric columns ARE numbers, read exactly."""
     tsv = tmp_path / "tomtom.tsv"
     tsv.write_text(TT_HEADER + _tt_row("007", "MA0001", "6.10347e-05") + TT_TRAILER)
     df = read_tomtom(tsv)
@@ -456,27 +450,20 @@ def test_sea_threshold_range_boundaries_are_exact(
         assert meme.argvs == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_sea's thresh range check uses <= 0 and > 1, both False for "
-    "NaN, so thresh=nan is passed to SEA as '--thresh nan'",
-)
 @pytest.mark.parametrize("threshold_on", ["evalue", "qvalue", "pvalue"])
 def test_sea_refuses_a_nan_threshold(tmp_path, meme, inputs, threshold_on):
     """The docstring promises ValueError for `thresh` out of range; NaN is in
-    no range. Positive control: 0.05 runs and reaches argv."""
+    no range. Before b22e731 `thresh <= 0` and `thresh > 1`, both False for
+    NaN, let it through as `--thresh nan`. Positive control: 0.05 runs and
+    reaches argv."""
     kw = {"threshold_on": threshold_on, "meme_bin": meme.bindir}
     run_sea(inputs.fa, inputs.db, tmp_path / "ok", thresh=0.05, **kw)
     assert meme.flag("--thresh") == "0.05"
     meme.argvs.clear()
 
-    try:
+    with pytest.raises(ValueError, match=r"^thresh must be positive, got nan$"):
         run_sea(inputs.fa, inputs.db, tmp_path / "nan", thresh=float("nan"), **kw)
-    except ValueError:
-        assert meme.argvs == []
-        return
-    raise AssertionError(f"thresh=nan was launched: {meme.argvs}")
+    assert meme.argvs == []
 
 
 # --------------------------------------------------------------------------
@@ -531,10 +518,10 @@ def test_read_ame_values_are_exact_and_shared_counts_int64(tmp_path):
     df = read_ame(tsv)
     assert df["p-value"].tolist() == [4.37e-97, 1.0]
     assert df["adj_p-value"].tolist() == [8.08e-95, 1.0]
-    # pandas' default float parser is not correctly rounded far from 1: the
-    # printed 1.62e-94 reads one ulp low (1.6199999999999998e-94). One ulp
-    # cannot reorder distinct 3-digit values or move a threshold, so it is held
-    # to one ulp here, not to equality; every value in threshold range is exact.
+    # pandas 3.0.5's default float parser is not correctly rounded far from 1:
+    # the printed 1.62e-94 reads one ulp low (1.6199999999999998e-94); 3.1.2
+    # reads it exactly. pyproject allows pandas>=2.0, so this is held to one
+    # ulp, which cannot reorder distinct 3-digit values or move a threshold.
     e = df["E-value"].tolist()
     assert abs(e[0] - 1.62e-94) <= math.ulp(1.62e-94) and e[1] == 2.0
     assert df["tests"].tolist() == [185, 1] and df["tests"].dtype == np.int64
