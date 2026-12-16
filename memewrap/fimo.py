@@ -49,6 +49,7 @@ from typing import IO
 import numpy as np
 import pandas as pd
 
+from ._table import csv_options
 from .tools import find_tool
 
 __all__ = [
@@ -377,7 +378,9 @@ def build_feature_matrix(
     label vectors stay aligned; an id listed twice has its scores in both
     places. A gene or motif absent from the scan is an all-zero row/column
     rather than a missing one -- dropping it would silently shift every
-    downstream index. A scan with no hits at all is an empty file
+    downstream index. IDs are compared as text, `str(id)` against the name FIMO
+    printed, so `4609` and `"4609"` both find a sequence named `4609`, and
+    `"0012"` is not `12`. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
 
     Note that 0 means "no hit at the scan threshold", not "score zero". FIMO
@@ -388,20 +391,29 @@ def build_feature_matrix(
     treats 0 as a magnitude.
     """
     gene_ids, motif_ids = list(gene_ids), list(motif_ids)
-    # id -> EVERY position it holds: a repeated id is the same gene or motif in
-    # each row/column it labels, so each copy carries its scores.
-    idx = _positions(gene_ids)
-    mdx = _positions(motif_ids)
+    # IDs are matched as text: FIMO's columns are the FASTA and MOTIF names as
+    # written, and a caller's IDs may be numbers read from a label file. Each id
+    # maps to EVERY position it holds: a repeated id is the same gene or motif
+    # in each row/column it labels, so each copy carries its scores.
+    idx = _positions([str(g) for g in gene_ids])
+    mdx = _positions([str(m) for m in motif_ids])
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
+    cols = ["motif_id", "sequence_name", "score"]
     try:
-        df = pd.read_csv(fimo_tsv, sep="\t", usecols=_MATRIX_COLUMNS)
+        # Read directly, not through read_meme_table: a scan's table can be
+        # millions of rows, and its `#` provenance lines (if the caller passes
+        # FIMO's own fimo.tsv) match no gene and are filtered out below.
+        df = pd.read_csv(
+            fimo_tsv,
+            usecols=cols,
+            **csv_options(cols, frozenset({"motif_id", "sequence_name"})),
+        )
     except pd.errors.EmptyDataError:
         # FIMO writes NOTHING, not even its header, for a scan with no hits:
         # `--text` prints no line, and `--oc` writes a fimo.tsv of comments
         # only, which run_fimo strips (5.5.9). An empty file IS the no-hit table.
         return X
-    _restore_na_like_ids(df, fimo_tsv)
     df = df[df["sequence_name"].isin(idx) & df["motif_id"].isin(mdx)]
     if df.empty:
         return X
@@ -409,34 +421,6 @@ def build_feature_matrix(
     for (g, m), s in grp.items():
         X[np.ix_(idx[g], mdx[m])] = s
     return X
-
-
-_MATRIX_COLUMNS = ["motif_id", "sequence_name", "score"]
-
-
-def _restore_na_like_ids(df: pd.DataFrame, fimo_tsv: str | os.PathLike) -> None:
-    """Put back the id cells read_csv turned into NaN, as the text FIMO wrote.
-
-    By default read_csv reads the NAMES "NA", "None", "null", "nan", ... as
-    missing, which matches no id and drops every hit on that sequence or motif.
-    FIMO never leaves these columns empty, so a NaN there was a name. Only those
-    cells are replaced: every other cell keeps the type read_csv inferred, so how
-    integer-looking ids match is unchanged (an open owner decision).
-    """
-    raw = None
-    for col in ("motif_id", "sequence_name"):
-        lost = df[col].isna()
-        if not lost.any():
-            continue
-        if raw is None:
-            raw = pd.read_csv(
-                fimo_tsv,
-                sep="\t",
-                usecols=_MATRIX_COLUMNS,
-                dtype=str,
-                keep_default_na=False,
-            )
-        df[col] = df[col].astype(object).where(~lost, raw[col])
 
 
 def _positions(ids: list) -> dict:

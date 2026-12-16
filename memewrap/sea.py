@@ -54,6 +54,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ._table import read_meme_table
 from .tools import find_tool
 
 __all__ = ["SeaError", "SEA_DTYPES", "run_sea", "read_sea"]
@@ -133,11 +134,13 @@ def run_sea(
             `outdir/sea.tsv`. False runs `sea --oc outdir`, which also writes
             sites.tsv, sequences.tsv and sea.html -- and fails on MEME builds
             with a broken HTML template; see the module docstring.
-        extra: additional raw flags appended verbatim.
+        extra: additional raw flags appended verbatim, as a list of separate
+            arguments (`["--verbosity", "1"]`).
 
     Raises:
         ValueError: unknown `threshold_on`, `thresh` out of range, or no motif
             files.
+        TypeError: `extra` is a single string rather than a list of them.
         FileNotFoundError: an input file is missing; the message says which.
         MemeToolNotFound: no `sea` executable.
         SeaError: SEA exited non-zero, or produced no table.
@@ -147,7 +150,9 @@ def run_sea(
             f"threshold_on must be one of {sorted(_THRESHOLD_FLAGS)}, "
             f"got {threshold_on!r}"
         )
-    if thresh is not None and thresh <= 0:
+    # `not thresh > 0`, not `thresh <= 0`: NaN fails both, and SEA takes
+    # `--thresh nan` as no threshold, reporting every motif.
+    if thresh is not None and not thresh > 0:
         raise ValueError(f"thresh must be positive, got {thresh}")
     if thresh is not None and threshold_on != "evalue" and thresh > 1:
         # SEA's own rule. It reports it on stderr and exits non-zero, but only
@@ -155,6 +160,14 @@ def run_sea(
         raise ValueError(
             f"thresh must be in (0, 1] when threshold_on={threshold_on!r}, "
             f"got {thresh}; only an E-value threshold may exceed 1"
+        )
+    if isinstance(extra, (str, bytes)) and extra:
+        # list() of one would be its characters, which SEA ignores as stray
+        # positional arguments and exits 0: the flags would be lost silently.
+        # An empty one adds nothing, as it always has.
+        raise TypeError(
+            f"extra must be a list of arguments, got a {type(extra).__name__}: "
+            f"{extra!r}; pass [{extra!r}], or split it into separate items"
         )
     primary = Path(primary)
     if not primary.is_file():
@@ -190,23 +203,39 @@ def run_sea(
     if extra:
         cmd += list(extra)
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # SEA copies motif names and file paths into its stdout and stderr byte
+    # for byte, and they need not be UTF-8 (nor the locale's encoding). With
+    # surrogateescape, a byte that does not decode survives as a stand-in
+    # character, so the table is written back exactly as SEA printed it.
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
+    )
+    # Quoted in an error message, such a byte is spelled out: `\xb5`.
+    stderr = (
+        proc.stderr.encode("utf-8", "surrogateescape")
+        .decode("utf-8", "backslashreplace")
+        .strip()[-2000:]
+    )
     if proc.returncode != 0:
         raise SeaError(
             f"sea exited {proc.returncode}\n"
             f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
+            f"  stderr: {stderr}"
         )
     if text and proc.stdout.startswith("RANK\t"):
         # Written only after a zero exit AND only when it is a table: stdout
         # that is not one raises below and must not be left as sea.tsv, where
         # it could still parse as a result (a header behind a blank line does).
-        tsv.write_text(proc.stdout)
-    if not tsv.is_file() or not tsv.read_text().startswith("RANK\t"):
+        tsv.write_text(proc.stdout, encoding="utf-8", errors="surrogateescape")
+    if not tsv.is_file() or not tsv.read_bytes().startswith(b"RANK\t"):
         raise SeaError(
             f"sea exited 0 but produced no results table at {tsv}\n"
             f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
+            f"  stderr: {stderr}"
         )
     return tsv
 
@@ -228,8 +257,12 @@ def read_enrichment_tsv(
     """
     # dtype= at read time, not astype afterwards: inference would already have
     # turned a motif ID of "007" into 7, and has nothing to infer from on a
-    # header-only table (every column comes back `object`).
-    df = pd.read_csv(tsv, sep="\t", comment="#", dtype={**(optional or {}), **dtypes})
+    # header-only table (every column comes back `object`). The string columns
+    # (motif IDs, and the motif file's path) are read verbatim, `#`, `"` and
+    # `NA` included -- see memewrap._table.
+    declared = {**(optional or {}), **dtypes}
+    text = frozenset(c for c, t in declared.items() if t == "string")
+    df = read_meme_table(tsv, text, declared)
     missing = [c for c in dtypes if c not in df.columns]
     if missing:
         raise ValueError(

@@ -45,7 +45,7 @@ dynamic = ["version"]
 dependencies = ["numpy>=1.24", "pandas>=2.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "hypothesis>=6.100"]
 
 [project.urls]
 Homepage = "https://github.com/musharna/memewrap"

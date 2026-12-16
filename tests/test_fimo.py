@@ -332,6 +332,54 @@ def test_a_scan_with_no_hits_gives_a_zero_matrix_of_the_right_shape(tmp_path):
     assert X.shape == (2, 1) and not X.any()
 
 
+# Printed by `fimo --oc` 5.5.9 (comments stripped by run_fimo) for three
+# sequences named 007, 1.10 and NA, each carrying PLANTED_MOTIF once, scanned
+# with a motif whose ID is 1. Every ID in it reads as a number or a missing value
+# to pandas' type inference: 007 -> 7, 1.10 -> 1.1, NA -> NaN, 1 -> 1.
+NUMERIC_ID_TABLE = (
+    "motif_id\tmotif_alt_id\tsequence_name\tstart\tstop\tstrand\tscore\tp-value\t"
+    "q-value\tmatched_sequence\n"
+    "1\tplanted\t1.10\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+    "1\tplanted\tNA\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+    "1\tplanted\t007\t21\t28\t+\t16\t1.47e-05\t0.00148\tTGTCTCTC\n"
+)
+
+
+def test_ids_that_look_like_numbers_are_matched_as_fimo_printed_them(tmp_path):
+    """FIMO's IDs are labels. Read with type inference, 007 became 7, 1.10 became
+    1.1, NA became NaN and the motif 1 became 1, so none matched the caller's
+    strings and three real hits came back as the all-zero matrix of a scan that
+    found nothing. The positive control is the same table with IDs inference
+    leaves alone."""
+    tsv = tmp_path / "f.tsv"
+    tsv.write_text(NUMERIC_ID_TABLE)
+    X = build_feature_matrix(tsv, ["007", "1.10", "NA", "7"], ["1"])
+    assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]]
+
+    plain = tmp_path / "plain.tsv"
+    plain.write_text(
+        NUMERIC_ID_TABLE.replace("\t1.10\t", "\tg1\t")
+        .replace("\tNA\t", "\tg2\t")
+        .replace("\t007\t", "\tg3\t")
+        .replace("\n1\t", "\nM1\t")
+    )
+    X = build_feature_matrix(plain, ["g3", "g1", "g2", "g4"], ["M1"])
+    assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]]
+
+    # Without the NA row every sequence name is numeric, and inference takes
+    # the whole column (with it, NA kept the column text).
+    numeric = tmp_path / "numeric.tsv"
+    numeric.write_text(
+        "".join(
+            line
+            for line in NUMERIC_ID_TABLE.splitlines(keepends=True)
+            if "\tNA\t" not in line
+        )
+    )
+    X = build_feature_matrix(numeric, ["007", "1.10", "NA"], ["1"])
+    assert X.tolist() == [[16.0], [16.0], [0.0]]
+
+
 # --------------------------------------------------------------------------
 # run_fimo -- FIMO mocked at subprocess.run
 # --------------------------------------------------------------------------
@@ -992,6 +1040,46 @@ def test_a_real_scan_with_no_hits_gives_a_zero_matrix(tmp_path, motif_db):
 
 @requires_meme
 @pytest.mark.meme
+def test_real_ids_that_look_like_numbers_reach_the_matrix(tmp_path):
+    """The real FIMO side of NUMERIC_ID_TABLE: sequences named 007, 1.10 and NA
+    and a motif named 1, through run_fimo in both modes and the chunked scan,
+    into the matrix. s3, the one sequence without the motif, is the zero."""
+    names = ["007", "1.10", "NA", "s3"]
+    fa = tmp_path / "in.fa"
+    fa.write_text(
+        "".join(
+            f">{n}\nAAAA{'CCCCCCCC' if n == 's3' else PLANTED_MOTIF}GGGG\n"
+            for n in names
+        )
+    )
+    db = tmp_path / "one.meme"
+    rows = [
+        " ".join("0.997" if b == base else "0.001" for b in "ACGT")
+        for base in PLANTED_MOTIF
+    ]
+    db.write_text(
+        "MEME version 4\n\nALPHABET= ACGT\n\nstrands: + -\n\n"
+        "Background letter frequencies\nA 0.25 C 0.25 G 0.25 T 0.25\n\n"
+        "MOTIF 1 planted\n"
+        f"letter-probability matrix: alength= 4 w= {len(PLANTED_MOTIF)} "
+        "nsites= 100 E= 1e-30\n" + "\n".join(rows) + "\n"
+    )
+    tables = [
+        run_fimo(fa, db, tmp_path / "oc.tsv", thresh="1e-3"),
+        run_fimo(fa, db, tmp_path / "text.tsv", thresh="1e-3", text=True),
+    ]
+    with pytest.warns(UserWarning, match="q-value"):
+        tables.append(
+            run_fimo_parallel(fa, db, tmp_path / "par", n_chunks=2, thresh="1e-3")
+        )
+    for t in tables:
+        assert "\t007\t" in t.read_text(), f"{t}: FIMO did not print 007 verbatim"
+        X = build_feature_matrix(t, names, ["1"])
+        assert X.tolist() == [[16.0], [16.0], [16.0], [0.0]], t
+
+
+@requires_meme
+@pytest.mark.meme
 def test_the_real_scan_feeds_build_feature_matrix(tmp_path, small_fasta, motif_db):
     """Closes the loop: the matrix is built from a real FIMO TSV, not a fixture."""
     merged = run_fimo_parallel(
@@ -1425,17 +1513,14 @@ def test_real_fimo_prints_na_like_names_and_the_matrix_keeps_them(tmp_path):
         assert X.tolist() == [[16.0, 16.0], [16.0, 16.0]], t
 
 
-def test_restoring_na_like_names_leaves_integer_looking_ids_matching_as_before(
-    tmp_path,
-):
-    """How integer-looking ids match zero-padded names is an open owner
-    decision, so the NaN fix must not move it: in a table where "007" and "1"
-    share a column with "NA", read_csv still makes them 7.0 and 1.0, matched by
-    the ints 7 and 1 (and not by the strings) exactly as before the fix --
-    while "NA" now matches "NA"."""
+def test_na_like_names_and_integer_looking_ids_both_match_as_text(tmp_path):
+    """Main's 098aff8 settled the integer-id question: ids are compared as
+    text, `str(id)` against the name FIMO printed. With "NA" sharing a column
+    with "007" and "1", "NA" matches "NA", "007" only "007" (not 7), and "1"
+    both 1 and "1" -- and the repeated-id fix fills each copy."""
     tsv = tmp_path / "hits.tsv"
     tsv.write_text(
         HEADER + _row("M1", "007", 2) + _row("M1", "1", 3) + _row("M1", "NA", 4)
     )
     X = build_feature_matrix(tsv, [7, 1, "007", "1", "NA"], ["M1"])
-    assert X[:, 0].tolist() == [2.0, 3.0, 0.0, 0.0, 4.0]
+    assert X[:, 0].tolist() == [0.0, 3.0, 2.0, 3.0, 4.0]

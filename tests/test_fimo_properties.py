@@ -17,7 +17,6 @@ import warnings
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from memewrap.fimo import (
@@ -171,7 +170,8 @@ def _brute_force(hits, genes, motifs) -> np.ndarray:
     X = np.zeros((len(genes), len(motifs)))
     for i, g in enumerate(genes):
         for j, m in enumerate(motifs):
-            scores = [s for (hm, hg, s) in hits if hg == g and hm == m]
+            # The contract: str(id) against the name FIMO printed.
+            scores = [s for (hm, hg, s) in hits if hg == str(g) and hm == str(m)]
             if scores:
                 X[i, j] = max(scores)
     return X
@@ -209,57 +209,39 @@ def test_the_matrix_is_the_brute_force_max_per_pair(tmp_path, seed):
     np.testing.assert_array_equal(Y, X[np.ix_(perm_g, perm_m)])
 
 
-def _matrix_before_this_sweep(fimo_tsv, gene_ids, motif_ids) -> np.ndarray:
-    """build_feature_matrix as of 4e1815f, verbatim, as the reference for what
-    this sweep must NOT change: unique ids whose names pandas does not read as
-    missing, integer-looking ones included."""
-    gene_ids, motif_ids = list(gene_ids), list(motif_ids)
-    idx = {g: i for i, g in enumerate(gene_ids)}
-    mdx = {m: j for j, m in enumerate(motif_ids)}
-    X = np.zeros((len(gene_ids), len(motif_ids)))
-    try:
-        df = pd.read_csv(
-            fimo_tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"]
-        )
-    except pd.errors.EmptyDataError:
-        return X
-    df = df[df["sequence_name"].isin(idx) & df["motif_id"].isin(mdx)]
-    if df.empty:
-        return X
-    grp = df.groupby(["sequence_name", "motif_id"], sort=False)["score"].max()
-    for (g, m), s in grp.items():
-        X[idx[g], mdx[m]] = s
-    return X
-
-
-# Integer-looking names are the open owner decision: whatever they did before
-# this sweep, they must still do.
+# Names that pandas' type inference would rewrite (0-padding, exponents,
+# signs, trailing .0): the ids main's 098aff8 made text-compared.
 _INTEGERISH = ["007", "7", "1", "01", "1e3", "-2", "3.0"]
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_unique_ordinary_ids_match_exactly_as_before_this_sweep(tmp_path, seed):
+def test_integer_looking_ids_match_as_text(tmp_path, seed):
+    """Whether the caller asks with ints, floats or strings, a cell matches
+    exactly when str(id) is the name FIMO printed ("7" finds 7, "007" does not).
+    Run against the brute-force reference, repeats included."""
     rng = random.Random(seed)
     names = rng.sample(_INTEGERISH, rng.randint(1, len(_INTEGERISH)))
     if rng.random() < 0.5:
-        names.append("g1")  # a string among them changes read_csv's dtype
+        names.append("g1")  # a string among them would change inferred dtype
     motifs = ["M1", "M2"]
-    rows = [
-        f"{rng.choice(motifs)}\tx\t{rng.choice(names)}\t1\t8\t+\t{rng.randint(-5, 20)}"
-        "\t1e-5\t\tACGT\n"
+    hits = [
+        (rng.choice(motifs), rng.choice(names), rng.randint(-5, 20))
         for _ in range(rng.randint(1, 15))
     ]
     tsv = tmp_path / "hits.tsv"
-    tsv.write_text(_HEADER9 + "".join(rows))
-    # Asked for as ints, as strings, and as floats, each without repeats.
+    tsv.write_text(
+        _HEADER9
+        + "".join(f"{m}\tx\t{g}\t1\t8\t+\t{s}\t1e-5\t\tACGT\n" for m, g, s in hits)
+    )
+    numeric = [n for n in names if n != "g1"]
     for genes in (
-        list(dict.fromkeys(int(float(n)) for n in names if n != "g1")),
-        list(names),
-        list(dict.fromkeys(float(n) for n in names if n != "g1")),
+        [int(float(n)) for n in numeric],
+        list(names) + rng.sample(names, 1),
+        [float(n) for n in numeric],
     ):
         np.testing.assert_array_equal(
             build_feature_matrix(tsv, genes, motifs),
-            _matrix_before_this_sweep(tsv, genes, motifs),
+            _brute_force(hits, genes, motifs),
         )
 
 
