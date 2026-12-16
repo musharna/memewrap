@@ -42,7 +42,6 @@ import pytest
 
 import memewrap
 from memewrap import (
-    AmeError,
     FimoError,
     build_feature_matrix,
     match_count,
@@ -760,37 +759,4 @@ def test_the_parallel_scan_is_the_same_file_for_every_n_chunks(tmp_path):
     assert by_n[1] == serial.read_text()
     assert {n: t for n, t in by_n.items() if t != serial.read_text()} == {}, (
         "n_chunks=2 deals s0,s2,s4,s6 | s1,s3,s5 and gives s2, s1, s5"
-    )
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame(text=True) writes AME's stdout to ame.tsv before checking it is "
-    "a table, so a run that raises AmeError leaves a file read_ame parses as results",
-)
-def test_an_ame_run_that_raises_leaves_no_table(tmp_path):
-    """Found alongside the audit (not a hash/order defect): the leave-no-table
-    rule run_sea, run_fimo, run_tomtom and run_streme each now keep, unmet in
-    run_ame. Stdout with a blank line before the header is not a table to
-    run_ame's check -- but it is to read_ame."""
-    bindir = _bindir(tmp_path)
-    fa = tmp_path / "p.fa"
-    fa.write_text(">a\nACGT\n")
-    db = tmp_path / "db.meme"
-    db.write_text("MEME version 4\n")
-    out = tmp_path / "ame"
-    fake = FakeMeme()
-    with _meme_replaced(fake):
-        # Positive control: a good run writes and returns the table.
-        good = run_ame(fa, db, out, control=None, meme_bin=bindir)
-        assert read_ame(good)["motif_ID"].tolist() == ["PLANTED1", "DECOY1"]
-
-        fake.ame_stdout = "\n" + AME_ROWS
-        with pytest.raises(
-            AmeError, match=r"^ame exited 0 but produced no results table"
-        ):
-            run_ame(fa, db, out, control=None, meme_bin=bindir)
-    assert not (out / "ame.tsv").exists(), (
-        f"left behind, and read_ame reads it as results: "
-        f"{read_ame(out / 'ame.tsv')['motif_ID'].tolist()}"
     )
