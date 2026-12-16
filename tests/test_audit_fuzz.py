@@ -18,9 +18,11 @@ around a tiny Python stub, so `capture_output` / `text` keep their real
 meaning; the executable it resolves exits 99 if anything ever runs it, so a
 patch that did not bind fails loudly. No test here touches the network.
 
-Each `xfail(strict=True)` test reproduces a defect in the current code. Its
-positive control runs first in the same test, so the xfail can only be
-satisfied by the assertion that names the bug.
+Tests headed "Regression test" reproduced a defect when this file was
+written, as strict xfails; main has since fixed each one, and the comment
+names the fixing commit. The one remaining `xfail(strict=True)` reproduces a
+defect still in the code. In every one of these the positive control runs
+first, so only the assertion that names the bug can decide the outcome.
 """
 
 from __future__ import annotations
@@ -66,8 +68,8 @@ def _safe_id(rng: random.Random) -> str:
     """An ID pandas cannot mistake for a number or a missing value.
 
     "M" + a letter can never be numeric, and none of pandas' NA sentinels
-    ("NA", "None", "nan", "null", "N/A", ...) starts with "M". The xfail tests
-    below are about what happens to the IDs this deliberately avoids.
+    ("NA", "None", "nan", "null", "N/A", ...) starts with "M". The regression
+    tests below cover the IDs this deliberately avoids.
     """
     return (
         "M"
@@ -84,8 +86,9 @@ def _sci(rng: random.Random) -> str:
 def _parsed(x: str) -> pytest.approx:
     """What a decimal MEME prints should parse to.
 
-    pandas' default C float parser is not correctly rounded: "7.35e-136" can
-    come back one ulp from float("7.35e-136"). Two ulps of relative slack
+    pandas' default C float parser before 3.1 is not correctly rounded: under
+    3.0.5 "7.35e-136" comes back one ulp from float("7.35e-136"); 3.1.2 parses
+    it exactly. pyproject allows pandas>=2.0, so the test allows both. Two ulps of relative slack
     absorbs that and nothing else; a wrong column or a lost exponent is still
     off by orders of magnitude. (Thresholds such as 0.05 parse exactly, so
     this slack does not hide a q < q_thresh boundary flip.)
@@ -308,11 +311,10 @@ def test_build_feature_matrix_is_stable_under_row_order_and_header_only_input(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix lets pandas infer ID dtypes: numeric-looking or "
-    "NA-like sequence/motif IDs never match and their hits silently become 0",
-)
+# Regression test. Found by this audit as a strict xfail: build_feature_matrix lets
+# pandas infer ID dtypes: numeric-looking or NA-like sequence/motif IDs never match
+# and their hits silently become 0. Fixed on main by c158c5d / 098aff8 (identifier
+# columns read as text).
 def test_build_feature_matrix_keeps_hits_for_numeric_looking_ids(tmp_path):
     def scan(gene: str, motif: str) -> Path:
         return _touch(
@@ -416,11 +418,10 @@ def test_match_count_counts_distinct_queries_below_q_on_any_table(tmp_path, fake
             assert g == pytest.approx(w, rel=5e-16, abs=0), case
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_tomtom's comment='#' truncates a row at a '#' inside a motif ID, "
-    "so that row's q-value is NaN and match_count silently undercounts",
-)
+# Regression test. Found by this audit as a strict xfail: read_tomtom's comment='#'
+# truncates a row at a '#' inside a motif ID, so that row's q-value is NaN and
+# match_count silently undercounts. Fixed on main by 098aff8 (no comment='#' on MEME
+# tables).
 def test_match_count_counts_a_match_whose_target_id_contains_a_hash(
     tmp_path, fake_meme
 ):
@@ -445,11 +446,10 @@ def test_match_count_counts_a_match_whose_target_id_contains_a_hash(
     assert count("ZNF#3") == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_tomtom lets pandas infer Query_ID: a query motif named 'NA' "
-    "becomes NaN and match_count's nunique() drops it",
-)
+# Regression test. Found by this audit as a strict xfail: read_tomtom lets pandas
+# infer Query_ID: a query motif named 'NA' becomes NaN and match_count's nunique()
+# drops it. Fixed on main by 098aff8 (identifier columns read as text, no NA
+# sentinels).
 def test_match_count_counts_a_query_motif_named_like_a_missing_value(
     tmp_path, fake_meme
 ):
@@ -634,11 +634,10 @@ def test_read_ame_returns_every_row_with_exact_typed_values(tmp_path):
 
 
 @pytest.mark.parametrize("reader", ["sea", "ame"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_enrichment_tsv's comment='#' truncates a row at a '#' inside a "
-    "motif ID, so a valid SEA/AME table raises 'Integer column has NA values'",
-)
+# Regression test. Found by this audit as a strict xfail: read_enrichment_tsv's
+# comment='#' truncates a row at a '#' inside a motif ID, so a valid SEA/AME table
+# raises 'Integer column has NA values'. Fixed on main by 098aff8 (no comment='#' on
+# MEME tables).
 def test_enrichment_tables_keep_a_motif_id_containing_a_hash(tmp_path, reader):
     rng = random.Random(4003)
     if reader == "sea":
@@ -665,11 +664,10 @@ def _ids(col) -> list[str]:
 
 
 @pytest.mark.parametrize("reader", ["sea", "ame"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="read_enrichment_tsv applies pandas' default na_values to declared "
-    "string columns: a motif ID 'NA'/'None'/'null'/'nan' is read as <NA>",
-)
+# Regression test. Found by this audit as a strict xfail: read_enrichment_tsv applies
+# pandas' default na_values to declared string columns: a motif ID
+# 'NA'/'None'/'null'/'nan' is read as <NA>. Fixed on main by 098aff8 (identifier
+# columns read as text, no NA sentinels).
 def test_enrichment_tables_keep_a_motif_id_spelled_like_a_missing_value(
     tmp_path, reader
 ):
@@ -747,11 +745,10 @@ def test_run_sea_writes_stdout_only_when_it_is_a_table(tmp_path, fake_meme):
         assert not tsv.exists(), (case, junk)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame writes stdout to ame.tsv before checking it is a table, so a "
-    "run that raises AmeError leaves a file read_ame parses as a result",
-)
+# Regression test. Found by this audit as a strict xfail: run_ame writes stdout to
+# ame.tsv before checking it is a table, so a run that raises AmeError leaves a file
+# read_ame parses as a result. Fixed on main by 2950673 (a zero exit without a table
+# leaves no ame.tsv).
 def test_run_ame_leaves_no_ame_tsv_when_stdout_is_not_a_table(tmp_path, fake_meme):
     fasta = _touch(tmp_path / "p.fa", ">s\nACGT\n")
     ctrl = _touch(tmp_path / "c.fa", ">s\nACGT\n")
