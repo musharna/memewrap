@@ -152,7 +152,11 @@ def run_ame(
             f"  command: {' '.join(cmd)}\n"
             f"  stderr: {proc.stderr.strip()[-2000:]}"
         )
-    if text:
+    if text and proc.stdout.startswith("rank\t"):
+        # As in run_sea: written only after a zero exit AND only when it is a
+        # table. Stdout that is not one (`--version` prints "5.5.9") raises
+        # below and must not be left as ame.tsv, where a header behind a blank
+        # line would still parse as a result.
         tsv.write_text(proc.stdout)
     if not tsv.is_file() or not tsv.read_text().startswith("rank\t"):
         raise AmeError(
