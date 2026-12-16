@@ -916,16 +916,13 @@ def test_a_streme_error_naming_a_non_ascii_byte_is_a_streme_error(meme, inputs):
     assert not (out / "streme.txt").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_sea decodes SEA's stdout as strict UTF-8, so a Latin-1 motif name SEA copies into its table crashes a successful run",
-)
 def test_a_sea_table_with_a_latin1_motif_name_is_returned_not_a_crash(meme, inputs):
-    """sea.py:194 (`text=True`). SEA copies motif names into its --text table
-    byte for byte (observed against real SEA 5.5.9 in open PR #32, not re-run
-    here). A database written in Latin-1 (`caf\\xe9`) makes a run that exited 0
-    raise UnicodeDecodeError, and no sea.tsv is written."""
+    """SEA copies motif names into its --text table byte for byte (observed
+    against real SEA 5.5.9 in PR #32, not re-run here). Before 743bc9e,
+    run_sea decoded that stdout as strict UTF-8 (`text=True`), so a database
+    written in Latin-1 (`caf\\xe9`) made a run that exited 0 raise
+    UnicodeDecodeError and write no sea.tsv. Seen to fail on 743bc9e^ at
+    sea.py:194 with exactly that error; now a regression guard."""
     out = inputs.root / "sea"
 
     # Positive control: the same name in UTF-8 round-trips into read_sea.
