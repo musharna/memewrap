@@ -831,17 +831,11 @@ def test_conftest_runs_no_package_code_at_import_time():
 
 
 # --------------------------------------------------------------------------
-# Live bugs: a fixed lesson not carried to a sibling wrapper.
+# 2950673: run_ame wrote AME's stdout to ame.tsv before checking it was a
+# table -- 93e17f1's run_sea bug, repeated in the sibling wrapper.
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame(text=True) writes AME's stdout to ame.tsv before checking it "
-    "is a table, so the AmeError leaves that non-table at ame.tsv (93e17f1's "
-    "run_sea fix, never carried to ame.py:155-156)",
-)
 def test_run_ame_that_raises_leaves_no_ame_tsv(tmp_path, bindir, fake_run):
     p, c, m = _inputs(tmp_path)
     out = tmp_path / "ame"
@@ -862,16 +856,21 @@ def test_run_ame_that_raises_leaves_no_ame_tsv(tmp_path, bindir, fake_run):
         f"  command: {' '.join(argv)}\n"
         f"  stderr: "
     )
-    # The bug: the rejected stdout is left at ame.tsv, and parses as
-    # "nothing enriched" (an empty, typed frame) for the next reader.
+    # Before 2950673 the rejected stdout was left at ame.tsv, where it parses
+    # as "nothing enriched" (an empty, typed frame) for the next reader.
     assert sorted(os.listdir(out)) == []
+
+
+# --------------------------------------------------------------------------
+# Live bugs: a fixed lesson not carried to a sibling wrapper.
+# --------------------------------------------------------------------------
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason="match_count's default outdir is keyed on the target's parent dir "
-    "name only (tomtom.py:185), so two targets in one directory share "
+    "name only (tomtom.py:191), so two targets in one directory share "
     "tomtom_vs_<dir> and the second comparison overwrites the first's table",
 )
 def test_match_count_default_outdir_is_distinct_per_target(tmp_path, bindir, fake_run):
@@ -902,7 +901,7 @@ def test_match_count_default_outdir_is_distinct_per_target(tmp_path, bindir, fak
     strict=True,
     raises=AssertionError,
     reason="run_fimo(text=False) checks that <out>/.<stem>_fimo_oc/fimo.tsv "
-    "exists, not that this run wrote it (fimo.py:202-203); the workdir is "
+    "exists, not that this run wrote it (fimo.py:203-204); the workdir is "
     "reused, so a FIMO that exits 0 without writing returns the previous "
     "scan's hits",
 )
