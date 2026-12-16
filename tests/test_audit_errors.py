@@ -341,6 +341,14 @@ CALLS = {
         Reply(stdout=AME_TSV),
     ),
 }
+# The file each CALLS entry returns, relative to the `out` it is handed.
+RESULT = {
+    "streme": "streme.txt",
+    "tomtom": "tomtom.tsv",
+    "fimo": "hits.tsv",
+    "sea": "sea.tsv",
+    "ame": "ame.tsv",
+}
 
 
 # --------------------------------------------------------------------------
@@ -356,18 +364,106 @@ def test_a_missing_binary_is_MemeToolNotFound_naming_it_and_where_searched(
     i = _inputs(tmp_path)
     nobin = tmp_path / "nobin"
     nobin.mkdir()
+    out = tmp_path / "out"
     with pytest.raises(MemeToolNotFound) as e:
-        call(i, tmp_path / "out", nobin)
+        call(i, out, nobin)
     assert str(e.value) == (
         f"MEME-suite tool {tool!r} not found (searched: {nobin}, PATH). "
         + MISSING_TOOL_HINT
     )
     assert meme.argvs == [], "a binary was launched after the lookup failed"
+    # Every wrapper creates `out` before the lookup (only run_streme promises
+    # not to; see the xfail below). What must not be there is a result.
+    assert not (out / RESULT[tool]).exists()
 
     # Positive control: the same call, pointed at the install.
     meme.reply = ok
-    assert call(i, tmp_path / "out", meme.bindir).is_file()
+    assert call(i, out, meme.bindir) == out / RESULT[tool]
+    assert (out / RESULT[tool]).is_file()
     assert meme.argvs[0][0] == meme.exe(tool)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "run_streme creates outdir before looking up streme, so a missing binary "
+        "leaves a new outdir, against its docstring's 'Arguments refused before "
+        "launch leave outdir as it was'"
+    ),
+)
+def test_a_missing_streme_leaves_outdir_as_it_was(tmp_path, meme):
+    """streme.py:94 promises it; streme.py:118 makes outdir and :121 then
+    looks streme up. Raised by the review job on #46. The other wrappers make
+    no such promise, so for them a new empty outdir is not claimed as a bug."""
+    i = _inputs(tmp_path)
+    nobin = tmp_path / "nobin"
+    nobin.mkdir()
+    out = tmp_path / "out"
+
+    # Positive controls: a good run makes outdir; an argument refusal does not.
+    meme.reply = CALLS["streme"][1]
+    assert run_streme(i.p, i.c, tmp_path / "good", meme_bin=meme.bindir).is_file()
+    with pytest.raises(ValueError):
+        run_streme(i.p, i.c, out, nmotifs=0, meme_bin=meme.bindir)
+    assert not out.exists()
+
+    with pytest.raises(MemeToolNotFound):
+        run_streme(i.p, i.c, out, meme_bin=nobin)
+    assert len(meme.argvs) == 1
+    assert not out.exists(), f"a call refused before launch created {out}"
+
+
+STALE_ON_LOOKUP = {
+    "tomtom": (
+        "run_tomtom looks tomtom up (tomtom.py:89) before removing an earlier "
+        "tomtom.tsv (:106), so a missing binary raises and leaves the earlier "
+        "run's table, against 'A run that raises leaves no tomtom.tsv'"
+    ),
+    "fimo": (
+        "run_fimo looks fimo up (fimo.py:167) before removing an earlier out_tsv "
+        "(:171), so a missing binary raises and leaves the earlier run's table, "
+        "against 'A run that raises leaves nothing at out_tsv'"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        pytest.param(
+            t,
+            marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
+        )
+        for t, why in STALE_ON_LOOKUP.items()
+    ],
+)
+def test_a_missing_binary_does_not_leave_an_earlier_table_in_place(
+    tmp_path, meme, tool
+):
+    """The leave-no-table class LESSONS.md records four times, on the one
+    raising path that runs before the cleanup: tomtom.py:68 and fimo.py:157
+    promise it for every run that raises. (run_streme scopes its promise to a
+    launched STREME; run_sea and run_ame state it only in comments, so they
+    are not claimed here.)"""
+    call, ok = CALLS[tool]
+    i = _inputs(tmp_path)
+    out = tmp_path / "out"
+    meme.reply = ok
+    table = call(i, out, meme.bindir)  # positive control, and the earlier table
+    assert table == out / RESULT[tool]
+    assert table.is_file()
+
+    nobin = tmp_path / "nobin"
+    nobin.mkdir()
+    with pytest.raises(MemeToolNotFound) as e:
+        call(i, out, nobin)
+    assert str(e.value) == (
+        f"MEME-suite tool {tool!r} not found (searched: {nobin}, PATH). "
+        + MISSING_TOOL_HINT
+    )
+    assert len(meme.argvs) == 1
+    assert not table.exists(), f"the earlier run's {table.name} outlived a raise"
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -800,6 +896,9 @@ def test_parallel_input_errors_are_named_and_launch_nothing(tmp_path, meme_popen
         + MISSING_TOOL_HINT
     )
     assert meme.argvs == []
+    # split_fasta has already dealt the chunks (fimo.py:278 runs before the
+    # lookup at :280). They are inputs, not a result; no table may be there.
+    assert sorted(p.name for p in out.iterdir()) == ["chunk_0.fa", "chunk_1.fa"]
 
     # Positive control: two records, two chunks, s1's hit merged under one header.
     meme.chunk_replies = {"chunk_0.fa": Reply(stdout=FIMO_TEXT)}
