@@ -364,7 +364,7 @@ LAUNCH_FAILURES = {
 
 _PART_LEFT = (
     "run_fimo(text=True) leaves .<out_tsv>.part on disk when subprocess.run "
-    "raises (fimo.py:176-183 has no cleanup outside the returncode branch)"
+    "raises (fimo.py:177-184 has no cleanup outside the returncode branch)"
 )
 
 
@@ -410,7 +410,7 @@ _UTF8 = codecs.lookup(locale.getpreferredencoding(False)).name == "utf-8"
     strict=True,
     reason=(
         "run_fimo --oc leaves a truncated out_tsv when fimo.tsv holds a byte the "
-        "locale cannot decode (fimo.py:207-211 writes out_tsv while reading)"
+        "locale cannot decode (fimo.py:208-212 writes out_tsv while reading)"
     ),
 )
 def test_an_undecodable_fimo_tsv_leaves_no_partial_table(
@@ -578,7 +578,7 @@ def test_parallel_success_and_chunk_failure_close_every_file_and_reap_every_chil
     strict=True,
     reason=(
         "run_fimo_parallel leaks the open fimo_<i>.txt handles and leaves "
-        "launched children unreaped when a later Popen raises (fimo.py:280-294)"
+        "launched children unreaped when a later Popen raises (fimo.py:281-295)"
     ),
 )
 @pytest.mark.parametrize(
@@ -613,7 +613,7 @@ def test_a_failed_launch_closes_every_chunk_file_and_reaps_launched_children(
     strict=True,
     reason=(
         "run_fimo_parallel leaks every fimo_<i>.txt handle and leaves later "
-        "children unreaped when communicate() is interrupted (fimo.py:298-300)"
+        "children unreaped when communicate() is interrupted (fimo.py:299-301)"
     ),
 )
 def test_an_interrupted_collection_closes_every_chunk_file_and_reaps_every_child(
@@ -636,21 +636,15 @@ def test_an_interrupted_collection_closes_every_chunk_file_and_reaps_every_child
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_ame writes AME's stdout to ame.tsv before checking it is a table, "
-        "so a zero exit without one raises AmeError and leaves that file "
-        "(ame.py:155-162)"
-    ),
-)
 def test_a_zero_exit_without_a_table_leaves_no_file_in_outdir(
     monkeypatch, inputs, bindir, tmp_path
 ):
-    """Positive control: run_sea, handed the same not-a-table stdout, raises
-    and leaves nothing -- its comment names this exact shape, a header behind
-    a blank line, which pandas still parses as a table. run_ame must do the
-    same. Both start from a good run into the same directory."""
+    """run_sea's comment names this exact shape -- a header behind a blank
+    line, which pandas still parses as a table -- and run_ame must refuse it
+    the same way: raise, keep no file, hold no fd. Both start from a good run
+    into the same directory, the positive control. Recorded as a strict xfail
+    when this file was written; main's 2950673 fixed run_ame, and this is now
+    its regression test (seen to fail on the parent of that commit)."""
     stray = "\n" + AME_TSV
 
     for case, other in ((CASES["sea"], "\n" + SEA_TSV), (CASES["ame"], stray)):
@@ -667,11 +661,11 @@ def test_a_zero_exit_without_a_table_leaves_no_file_in_outdir(
         assert sorted(os.listdir(out)) == [], f"{case.tool} left a file"
 
 
-def test_the_file_run_ame_leaves_parses_as_an_empty_result(tmp_path):
-    """Why the leftover matters: the stdout run_ame keeps after raising reads
-    back through read_ame as a well-formed table with no rows -- "no motif was
-    enriched" -- where a missing file would raise. The well-formed file is the
-    positive control; the stray one parses identically."""
+def test_a_stray_header_behind_a_blank_line_parses_as_an_empty_result(tmp_path):
+    """Why the test above matters: had run_ame kept that stdout as ame.tsv (as
+    it did before 2950673), read_ame would read it back as a well-formed table
+    with no rows -- "no motif was enriched" -- where a missing file raises. The
+    well-formed file is the positive control; the stray one parses identically."""
     good, stray = tmp_path / "good.tsv", tmp_path / "stray.tsv"
     good.write_text(AME_TSV)
     stray.write_text("\n" + AME_TSV)
