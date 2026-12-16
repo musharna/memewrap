@@ -10,7 +10,7 @@ network.
 Tests marked `xfail(strict=True)` reproduce a defect in the current code. Each
 one holds a positive control that passes today, then the assertion the
 documented contract calls for; strict means fixing the defect turns the test
-red until the marker is removed.
+red until the marker is removed, at which point it is the regression test.
 """
 
 from __future__ import annotations
@@ -691,12 +691,9 @@ def test_build_feature_matrix_shape_order_and_max(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix lets pandas infer sequence_name's dtype, so "
-    "all-numeric sequence names (Entrez gene IDs) read as int64, match no "
-    "string gene_id, and the matrix is silently all-zero ('007' also becomes 7)",
-)
+# Was a strict xfail here; main's 098aff8 / c158c5d fixed it (pandas inferred
+# all-numeric sequence names as int64, so string gene_ids matched none and the
+# matrix was silently all-zero). Kept as a contract test: seen to fail on b9a83d8.
 def test_build_feature_matrix_keeps_numeric_looking_ids_as_strings(tmp_path):
     # Positive control: the same scores under alphanumeric names land.
     named = _file(
@@ -874,12 +871,10 @@ def test_read_ame_types_the_shared_and_the_method_columns(tmp_path):
         read_ame(_file(tmp_path / "sea.tsv", SEA_TSV))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame writes AME's stdout to ame.tsv BEFORE checking it is a table, "
-    "so an exit-0 run that raises AmeError leaves that stdout at ame.tsv "
-    "(run_sea writes only after the check)",
-)
+# Was a strict xfail here; main's 2950673 fixed it (run_ame wrote AME's stdout
+# to ame.tsv before checking it was a table, so an exit-0 run that raised
+# AmeError left that stdout behind). Kept as a contract test: seen to fail on
+# b9a83d8.
 def test_an_ame_run_that_raises_on_its_stdout_leaves_no_ame_tsv(
     tmp_path, meme_bin, fake_run
 ):
