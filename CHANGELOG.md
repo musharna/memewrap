@@ -6,6 +6,51 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_sea` refuses `extra` given as one string instead of dropping it.**
+  `extra="--noseqs"` was appended as `list(extra)`, eight one-character arguments, and
+  SEA 5.5.9 ignores stray positional arguments and exits 0, so the flags were lost and
+  the run looked fine. A non-empty `str` or `bytes` `extra` now raises `TypeError`
+  before SEA starts. Behaviour change: code that passed a string there, and got a run
+  without those flags, now gets `TypeError`. An empty string still adds nothing.
+
+- **`run_sea(thresh=nan)` raises `ValueError` instead of running with no threshold.**
+  NaN fails every comparison, so it passed both of `run_sea`'s range checks and was
+  sent as `--thresh nan`, which SEA 5.5.9 takes as no threshold: it reports every
+  motif, however poor, and exits 0. NaN is now refused as `thresh` out of range, as
+  the docstring says, with the message `thresh must be positive, got nan`.
+
+- **`run_sea` no longer raises `UnicodeDecodeError` when SEA's output is not UTF-8.**
+  SEA copies motif names and file paths into its stdout and stderr byte for byte, and
+  `run_sea` decoded both as the locale's text, strictly. One latin-1 byte in a motif's
+  name or in a motif file's path (Linux paths are bytes) raised `UnicodeDecodeError`
+  from a run SEA had completed, with no table written, and from a failed run in place
+  of `SeaError`. `run_sea` now writes SEA's table back byte for byte, and `SeaError`
+  quotes SEA's stderr with such a byte spelled out (`\xb5`). Seen on bioconda SEA
+  5.5.9. `read_sea` still reads the table as text in the locale's encoding, so it
+  raises on such a table.
+
+- **Motif IDs, sequence names and motif-file paths are read back as MEME printed
+  them.** `read_tomtom`, `read_sea`, `read_ame` and `build_feature_matrix` read MEME's
+  unquoted tables with pandas' CSV defaults, which treat some legal names as syntax.
+  On bioconda MEME 5.5.9 output: a `#` anywhere in a motif ID, or in the motif file's
+  path (SEA's `DB`, AME's `motif_DB`), made `read_sea`/`read_ame` raise "Integer column
+  has NA values" and cut `read_tomtom`'s row short, so `match_count` did not count that
+  motif; an ID starting with `"` merged rows; `NA`, `null`, `None` and `nan` became
+  missing values; and all-numeric sequence names or motif IDs became numbers, so
+  `build_feature_matrix` returned all zeros for a scan of sequences named `4609`.
+  Identifier columns are now read as text, quoting is off, and only lines that START
+  with `#` (MEME's provenance trailer) are dropped. Behaviour changes: `read_tomtom`'s
+  `Query_ID`/`Target_ID` are now always strings (`"1"`, not `1`); `build_feature_matrix`
+  matches `str(id)` against FIMO's names, so numeric IDs still find all-numeric names
+  and `"0012"` no longer equals `12`. A row whose first field begins with `#` is still
+  read as provenance and dropped.
+- **`run_ame` no longer leaves an `ame.tsv` behind when AME exits 0 without a
+  table.** In text mode `run_ame` wrote AME's stdout to `<outdir>/ame.tsv` before
+  checking that it was a table, so after raising `AmeError` ("exited 0 but produced no
+  results table") it left AME's stdout there: `5.5.9` for `--version` in `extra`
+  (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
+  result. Stdout is now written only when it is a table, as `run_sea` has done since
+  the same fix. The exception and its message are unchanged.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

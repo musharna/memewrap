@@ -361,6 +361,30 @@ def test_exit_zero_without_a_table_is_an_error_not_an_empty_result(
     )
 
 
+@pytest.mark.parametrize(
+    "stdout",
+    ["", "5.5.9\n", "\n" + REAL_AME_TSV],
+    ids=["empty", "version", "table_behind_a_blank_line"],
+)
+def test_a_zero_exit_without_a_table_leaves_no_ame_tsv(
+    tmp_path, fake_ame, motif_db, stdout
+):
+    """AME's stdout is written to ame.tsv only when it is a table. The last
+    case is the one that mattered: read_ame parses it as a result."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "ame"
+    good = run_ame(p, motif_db, out, control=c, meme_bin=fake_ame.exe.parent)
+    assert good.read_text() == REAL_AME_TSV  # positive control, and the stale table
+
+    fake_ame.stdout = stdout
+    with pytest.raises(AmeError) as e:
+        run_ame(p, motif_db, out, control=c, meme_bin=fake_ame.exe.parent)
+    assert str(e.value).startswith(
+        f"ame exited 0 but produced no results table at {good}\n"
+    )
+    assert not good.exists(), f"a run that raised left ame.tsv: {good.read_text()!r}"
+
+
 # --------------------------------------------------------------------------
 # Real execution
 # --------------------------------------------------------------------------
@@ -551,6 +575,31 @@ def test_an_ame_failure_carries_its_stderr_and_leaves_no_table(
     assert "ame exited" in msg and "command:" in msg
     assert "motif" in msg.split("stderr:")[1].lower(), "AME's own complaint is absent"
     assert not good.exists(), "the earlier run's ame.tsv survived a failed run"
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_real_zero_exit_without_a_table_leaves_no_ame_tsv(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """The mocked `5.5.9\\n` case, checked against the binary: `ame --version`
+    exits 0 having printed its version and no table."""
+    out = tmp_path / "out"
+    good = run_ame(primary_fasta, enrichment_db, out, control=control_fasta)
+    assert good.is_file()  # positive control, and the stale table for below
+
+    with pytest.raises(AmeError) as e:
+        run_ame(
+            primary_fasta,
+            enrichment_db,
+            out,
+            control=control_fasta,
+            extra=["--version"],
+        )
+    assert str(e.value).startswith(
+        f"ame exited 0 but produced no results table at {good}\n"
+    )
+    assert not good.exists(), f"a run that raised left ame.tsv: {good.read_text()!r}"
 
 
 def test_a_missing_ame_binary_is_a_setup_error(tmp_path, monkeypatch, motif_db):
