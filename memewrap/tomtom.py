@@ -31,9 +31,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from ._table import csv_options
 from .tools import find_tool
 
 __all__ = ["TomtomError", "run_tomtom", "match_count"]
+
+# Motif IDs, copied from the MOTIF lines of the query and target files.
+_TOMTOM_TEXT_COLUMNS = frozenset({"Query_ID", "Target_ID"})
 
 
 class TomtomError(RuntimeError):
@@ -125,26 +129,25 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
         # Tomtom (Motif Comparison Tool): Version 5.5.9 ...
         # The format of this file is described at ...
 
-    A motif ID is any non-blank token and TOMTOM writes it verbatim, so the
-    trailer is not dropped with `comment='#'`: that cut the row `M#1\\t...` to
-    "M", every later column NaN, its q-value included, and dropped a row whose
-    ID starts with "#" whole. The table is the lines that hold a tab: the header
-    and every row hold nine, the blank line and the trailer none. For the same
-    reason pandas' default NA strings are off: a motif named "NA" (or "null",
-    "None", ...) is that name, not a missing value. Numeric columns still read
-    as numbers.
-
-    Column types are otherwise pandas' inference, so IDs that all look like
-    numbers read as numbers; `match_count` reads Query_ID as text.
+    The hash lines are dropped by line and the blank separator with them: the
+    table is the lines that hold a tab (the header and every row hold nine, the
+    separator and trailer none). Selecting by tab rather than by a leading `#`
+    keeps a row whose motif ID starts with `#` -- TOMTOM accepts `MOTIF #1` and
+    writes "#1" -- which `memewrap._table.read_meme_table` drops. `Query_ID` and
+    `Target_ID` are read as the text TOMTOM printed: a motif named `1`, `NA`,
+    `MA#1` or `#1` keeps that name (see `memewrap._table` for what pandas'
+    defaults made of each). The source additionally called
+    `dropna(subset=["Query_ID"])` to clear a phantom NaN row; mutation testing
+    showed that removing it changes nothing on real output, so it is not carried
+    over. `test_the_trailing_comment_block_is_dropped` still asserts the
+    phantom row is absent -- the behaviour is what matters, and pandas' handling
+    of it is a dependency detail that could change.
     """
-    return _read_table(tsv)
-
-
-def _read_table(tsv: str | os.PathLike, dtype: dict | None = None) -> pd.DataFrame:
-    lines = Path(tsv).read_text(encoding="utf-8").split("\n")
-    rows = [line for line in lines if "\t" in line]
+    with open(tsv) as fh:
+        rows = [line for line in fh if "\t" in line]
+    columns = rows[0].rstrip("\r\n").split("\t") if rows else []
     return pd.read_csv(
-        io.StringIO("\n".join(rows)), sep="\t", keep_default_na=False, dtype=dtype
+        io.StringIO("".join(rows)), **csv_options(columns, _TOMTOM_TEXT_COLUMNS)
     )
 
 
@@ -206,9 +209,7 @@ def match_count(
     tsv = run_tomtom(
         query, target, outdir, thresh=tomtom_thresh, no_ssc=True, meme_bin=meme_bin
     )
-    # Query_ID as text: inferred as numbers, distinct IDs "1.1" and "1.10"
-    # would both be 1.1 and count once.
-    df = _read_table(tsv, dtype={"Query_ID": str})
+    df = read_tomtom(tsv)
     if df.empty:
         return 0
     return int(df.loc[df["q-value"] < q_thresh, "Query_ID"].nunique())

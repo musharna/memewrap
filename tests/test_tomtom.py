@@ -782,16 +782,17 @@ def test_read_tomtom_reads_a_motif_id_as_tomtom_wrote_it(tmp_path, table, qid, q
     assert df["Orientation"].tolist() == ["+"]
 
 
-def test_read_tomtom_still_infers_the_type_of_numeric_ids(tmp_path):
-    """Only match_count reads Query_ID as text. read_tomtom's columns keep
-    pandas' inference, so a caller's `df.Query_ID == 1` still works -- and
-    "1.1" and "1.10" still read as one float there."""
+def test_read_tomtom_reads_numeric_ids_as_the_text_tomtom_wrote(tmp_path):
+    """Inferred as numbers, distinct IDs "1.1" and "1.10" were one float.
+    They are text (main's memewrap._table); the numeric columns still read as
+    numbers."""
     p = tmp_path / "tomtom.tsv"
     p.write_text(REAL_TT_NUMERIC_TSV)
     df = read_tomtom(p)
-    assert df["Query_ID"].dtype == "float64"
-    assert df["Query_ID"].tolist() == [1.1, 1.1, 1.1, 1.1]
+    assert df["Query_ID"].tolist() == ["1.1", "1.1", "1.10", "1.10"]
+    assert df["Target_ID"].tolist() == ["1.1", "1.10", "1.10", "1.1"]
     assert df["q-value"].tolist() == [0.000122069, 1.0, 0.000122069, 0.71368]
+    assert df["Overlap"].dtype == "int64"
 
 
 @pytest.mark.parametrize(
@@ -913,14 +914,10 @@ def test_match_count_is_distinct_query_ids_below_q_thresh(
     assert match_count(q, t, q_thresh=0.1, outdir=out, meme_bin=bindir) == counts[4]
 
 
-@pytest.mark.parametrize(
-    ("pool", "seed"),
-    [c for c in CASES if c[0] != "numeric"],
-    ids=[f"{p}-{s}" for p, s in CASES if p != "numeric"],
-)
+@pytest.mark.parametrize(("pool", "seed"), CASES, ids=[f"{p}-{s}" for p, s in CASES])
 def test_read_tomtom_returns_every_row_as_written(tmp_path, pool, seed):
-    """Every row comes back, in order, its IDs as text and its q-value as the
-    number TOMTOM printed. (All-numeric IDs read as numbers; see match_count.)"""
+    """Every row comes back, in order, its IDs as the text TOMTOM printed and
+    its q-value as the number."""
     rows = _draw_rows(pool, seed)
     p = tmp_path / "tomtom.tsv"
     p.write_text(_table(rows), encoding="utf-8")
