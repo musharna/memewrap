@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from memewrap import _table as table_module
 from memewrap import ame as ame_module
 from memewrap import fimo as fimo_module
 from memewrap import sea as sea_module
@@ -178,18 +179,22 @@ class Meter:
     lookups: list[str] = field(default_factory=list)
     which: list[str] = field(default_factory=list)
     connects: int = 0
-    # fimo.py's own open(): (file name, mode) per call, chars per file name.
+    # open() as fimo.py and _table.py call it: (file name, mode) per call,
+    # chars per file name.
     opens: list[tuple[str, str]] = field(default_factory=list)
     chars_read: Counter = field(default_factory=Counter)
     chars_written: Counter = field(default_factory=Counter)
     closes: int = 0
-    read_texts: list[str] = field(default_factory=list)
+    # Whole-file reads through Path.read_text / Path.read_bytes, by file name.
+    file_reads: list[str] = field(default_factory=list)
+    # Table parses: the file name for a path, "<buffer>" for an in-memory
+    # buffer (_table.read_meme_table reads the file, then parses a StringIO).
     read_csvs: list[str] = field(default_factory=list)
 
     def reset(self) -> None:
         for name in ("runs", "popens", "lookups", "which", "opens"):
             getattr(self, name).clear()
-        self.read_texts.clear()
+        self.file_reads.clear()
         self.read_csvs.clear()
         self.chars_read.clear()
         self.chars_written.clear()
@@ -314,22 +319,38 @@ def meter(tmp_path, monkeypatch):
         m.opens.append((name, mode))
         return _CountedFile(open(file, mode, *a, **k), m, name)
 
-    # fimo.py calls the builtin by name; a module global shadows it there only.
+    # fimo.py and _table.py call the builtin by name; a module global shadows
+    # it in that module only.
     monkeypatch.setattr(fimo_module, "open", counted_open, raising=False)
+    monkeypatch.setattr(table_module, "open", counted_open, raising=False)
 
-    real_read_text = Path.read_text
+    # Either API reads the whole file; which one a wrapper uses is its own
+    # choice (run_sea moved from read_text to read_bytes), the count is not.
+    # `depth` keeps one call from counting twice should one method ever be
+    # built on the other.
+    depth = [0]
 
-    def read_text(self, *a, **k):
-        m.read_texts.append(self.name)
-        return real_read_text(self, *a, **k)
+    def whole_read(real):
+        def read(self, *a, **k):
+            if depth[0] == 0:
+                m.file_reads.append(self.name)
+            depth[0] += 1
+            try:
+                return real(self, *a, **k)
+            finally:
+                depth[0] -= 1
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+        return read
+
+    monkeypatch.setattr(Path, "read_text", whole_read(Path.read_text))
+    monkeypatch.setattr(Path, "read_bytes", whole_read(Path.read_bytes))
 
     real_read_csv = pd.read_csv
 
-    def read_csv(path, *a, **k):
-        m.read_csvs.append(Path(path).name)
-        return real_read_csv(path, *a, **k)
+    def read_csv(source, *a, **k):
+        is_path = isinstance(source, (str, os.PathLike))
+        m.read_csvs.append(Path(source).name if is_path else "<buffer>")
+        return real_read_csv(source, *a, **k)
 
     monkeypatch.setattr(pd, "read_csv", read_csv)
 
@@ -467,7 +488,7 @@ def test_verify_meme_db_reads_the_file_once_however_many_motifs(meter, tmp_path)
     db = verify_meme_db(big)
 
     assert db == MotifDb(path=big, n_motifs=5000, meme_version="4", exists=True)
-    assert meter.read_texts == ["big.meme"]
+    assert meter.file_reads == ["big.meme"]
 
     # Control: a missing file is reported without being read.
     meter.reset()
@@ -475,7 +496,7 @@ def test_verify_meme_db_reads_the_file_once_however_many_motifs(meter, tmp_path)
     assert verify_meme_db(gone) == MotifDb(
         path=gone, n_motifs=0, meme_version=None, exists=False
     )
-    assert meter.read_texts == []
+    assert meter.file_reads == []
 
 
 # --------------------------------------------------------------------------
@@ -812,7 +833,9 @@ def test_match_count_is_one_launch_and_one_parse_per_target(meter, tmp_path):
         str(tmp_path / f"tomtom_vs_null_{i}") for i in range(10)
     ]
     assert meter.lookups == ["tomtom"] * 10
-    assert meter.read_csvs == ["tomtom.tsv"] * 10
+    # Each call opens its tomtom.tsv once and parses the read lines once.
+    assert meter.opens == [("tomtom.tsv", "r")] * 10
+    assert meter.read_csvs == ["<buffer>"] * 10
 
     meter.reset()
     with pytest.raises(ValueError, match="below q_thresh"):
@@ -820,6 +843,7 @@ def test_match_count_is_one_launch_and_one_parse_per_target(meter, tmp_path):
             q, targets[0], q_thresh=0.5, tomtom_thresh=0.1, meme_bin=meter.bindir
         )
     assert meter.runs == []
+    assert meter.opens == []
     assert meter.read_csvs == []
 
 
@@ -851,8 +875,14 @@ def test_run_sea_takes_every_motif_file_in_one_launch_and_reads_back_once(
     ]
     assert meter.lookups == ["sea"]
     # The table is written once from stdout and read back once to check it.
-    assert meter.read_texts == ["sea.tsv"]
+    assert meter.file_reads == ["sea.tsv"]
+    assert meter.opens == []
+    assert meter.read_csvs == []
+
+    # Parsing it is one open of sea.tsv and one parse of the lines read.
     assert list(read_sea(tsv)["ID"]) == ["PLANTED1", "DECOY1"]
+    assert meter.opens == [("sea.tsv", "r")]
+    assert meter.read_csvs == ["<buffer>"]
 
     meter.reset()
     with pytest.raises(ValueError, match="threshold_on"):
@@ -861,7 +891,7 @@ def test_run_sea_takes_every_motif_file_in_one_launch_and_reads_back_once(
         )
     assert meter.runs == []
     assert meter.lookups == []
-    assert meter.read_texts == []
+    assert meter.file_reads == []
 
 
 def test_run_ame_takes_every_motif_file_in_one_launch_and_reads_back_once(
@@ -886,8 +916,14 @@ def test_run_ame_takes_every_motif_file_in_one_launch_and_reads_back_once(
         ]
     ]
     assert meter.lookups == ["ame"]
-    assert meter.read_texts == ["ame.tsv"]
+    assert meter.file_reads == ["ame.tsv"]
+    assert meter.opens == []
+    assert meter.read_csvs == []
+
+    # Parsing it is one open of ame.tsv and one parse of the lines read.
     assert list(read_ame(tsv)["motif_ID"]) == ["PLANTED1", "DECOY1"]
+    assert meter.opens == [("ame.tsv", "r")]
+    assert meter.read_csvs == ["<buffer>"]
 
     meter.reset()
     with pytest.raises(FileNotFoundError, match="control FASTA"):
