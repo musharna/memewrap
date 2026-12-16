@@ -2,9 +2,9 @@
 
 Each test states one property -- conservation, round-trip, idempotence,
 ordering, independence from history or from naming -- and checks it over a
-hand-written table of cases. `hypothesis` is not a dev dependency
-(pyproject.toml's `dev` extra is pytest and ruff), so the tables are the
-generators: each row is an input chosen to sit on an edge the code branches on.
+hand-written table of cases: each row is an input chosen to sit on an edge the
+code branches on. (Written before `hypothesis` joined the dev extra;
+tests/test_properties.py holds the generated properties.)
 
 Every MEME binary is replaced at the subprocess boundary by `FakeMeme` below,
 which answers in the formats MEME 5.5.9 writes (the formats the per-module
@@ -489,24 +489,14 @@ def _scan(tmp_path, meme, plants, motif, mode) -> Path:
         Relabel(BASE_GENES, "M1", "parallel"),
         Relabel({g: f"AT1G0{i}010" for i, g in enumerate(PLANTS)}, "MA0001.1", "oc"),
         Relabel(BASE_GENES, "#1", "text"),
+        # Numeric and NA-like sequence names read as no hits until 098aff8
+        # made build_feature_matrix read FIMO's ID columns as text.
         pytest.param(
             Relabel({g: f"10{i:02d}" for i, g in enumerate(PLANTS)}, "M1", "parallel"),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="build_feature_matrix (fimo.py:339) lets pandas read numeric "
-                "sequence names as int64, so no string gene id matches: all-zero matrix",
-            ),
             id="numeric-sequence-names",
         ),
         pytest.param(
             Relabel({**BASE_GENES, "g1": "NA"}, "M1", "text"),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="build_feature_matrix (fimo.py:339) reads a sequence named "
-                "'NA' as NaN, so its hits score 0",
-            ),
             id="sequence-named-NA",
         ),
         pytest.param(
@@ -514,7 +504,7 @@ def _scan(tmp_path, meme, plants, motif, mode) -> Path:
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="run_fimo --oc (fimo.py:209) strips every line starting with "
+                reason="run_fimo --oc (fimo.py:210) strips every line starting with "
                 "'#', so a motif named '#1' loses all its hit rows",
             ),
             id="hash-motif-oc-mode",
@@ -755,26 +745,10 @@ def test_match_count_is_exact_monotone_and_independent_of_tomtoms_threshold(
         {"M1": "M1", "M2": "M2", "M3": "M3"},
         {"M1": "1", "M2": "2", "M3": "3"},  # numeric-looking ids still count apart
         {"M1": "1-TGTCTCTC", "M2": "MA0001.1", "M3": "M3"},
-        pytest.param(
-            {"M1": "NA", "M2": "M2", "M3": "M3"},
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="read_tomtom (tomtom.py:135) reads a motif named 'NA' as NaN, "
-                "and match_count's nunique() drops it",
-            ),
-            id="query-named-NA",
-        ),
-        pytest.param(
-            {"M1": "M#1", "M2": "M2", "M3": "M3"},
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="read_tomtom (tomtom.py:135) passes comment='#', which cuts "
-                "the row of a motif named 'M#1' and leaves its q-value NaN",
-            ),
-            id="query-with-hash",
-        ),
+        # Both undercounted until 098aff8 made read_tomtom read IDs as text
+        # and stopped cutting rows at '#'.
+        pytest.param({"M1": "NA", "M2": "M2", "M3": "M3"}, id="query-named-NA"),
+        pytest.param({"M1": "M#1", "M2": "M2", "M3": "M3"}, id="query-with-hash"),
     ],
 )
 def test_match_count_does_not_depend_on_what_the_motifs_are_called(
@@ -805,7 +779,7 @@ def test_match_count_does_not_depend_on_what_the_motifs_are_called(
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="match_count's default outdir (tomtom.py:185-186) is named for "
+                reason="match_count's default outdir (tomtom.py:191-192) is named for "
                 "the target's directory only, so two targets in one directory share "
                 "it and the second comparison deletes the first's tomtom.tsv",
             ),
@@ -816,7 +790,7 @@ def test_match_count_does_not_depend_on_what_the_motifs_are_called(
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="match_count's default outdir (tomtom.py:185-186) is named for "
+                reason="match_count's default outdir (tomtom.py:191-192) is named for "
                 "the target's parent name only, so same-named parents collide",
             ),
             id="same-named-parent-directories",
@@ -998,7 +972,7 @@ FAILURES = [
         "sea exited 1",
         marks=pytest.mark.xfail(
             strict=True, raises=AssertionError,
-            reason="run_sea(text=False) (sea.py:193-199) raises on a failed SEA "
+            reason="run_sea(text=False) (sea.py:223-228) raises on a failed SEA "
             "but leaves the header-only sea.tsv it wrote, which read_sea reads "
             "as 'nothing enriched'",
         ),
@@ -1012,21 +986,16 @@ FAILURES = [
         "ame exited 1",
         marks=pytest.mark.xfail(
             strict=True, raises=AssertionError,
-            reason="run_ame(text=False) (ame.py:148-154) raises on a failed AME "
+            reason="run_ame(text=False) (ame.py:149-154) raises on a failed AME "
             "but leaves the ame.tsv it wrote",
         ),
         id="ame-oc-empty-then-exit-1",
     ),
+    # Left stdout behind as ame.tsv until 2950673 checked it before writing.
     pytest.param(
         "ame-text",
         Reply(stdout="5.5.9\n"),
         "ame exited 0 but produced no results table",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason="run_ame(text=True) (ame.py:155-156) writes stdout to ame.tsv "
-            "before checking it is a table, so a zero exit without one raises "
-            "AND leaves that stdout as ame.tsv (run_sea checks first)",
-        ),
         id="ame-text-exit-0-no-table",
     ),
 ]  # fmt: skip
@@ -1170,24 +1139,9 @@ def _ids(series: pd.Series) -> list[str]:
         ("ame", "007"),
         ("sea", "1e5"),
         ("ame", "MA0001.1"),
-        pytest.param(
-            "sea", "NA",
-            marks=pytest.mark.xfail(
-                strict=True, raises=AssertionError,
-                reason="read_enrichment_tsv (sea.py:232) keeps pandas' default NA "
-                "strings, so read_sea turns a motif named 'NA' into <NA>",
-            ),
-            id="sea-NA",
-        ),
-        pytest.param(
-            "ame", "NA",
-            marks=pytest.mark.xfail(
-                strict=True, raises=AssertionError,
-                reason="read_enrichment_tsv (sea.py:232) keeps pandas' default NA "
-                "strings, so read_ame turns a motif named 'NA' into <NA>",
-            ),
-            id="ame-NA",
-        ),
+        # Read as <NA> until 098aff8 made the table readers keep IDs as text.
+        pytest.param("sea", "NA", id="sea-NA"),
+        pytest.param("ame", "NA", id="ame-NA"),
     ],
 )  # fmt: skip
 def test_a_motif_id_round_trips_from_the_database_to_the_frame(
