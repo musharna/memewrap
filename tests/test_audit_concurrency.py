@@ -30,8 +30,11 @@ that serialised its calls would fail the test rather than hang it.
 - run_fimo_parallel neither reaps the chunk processes it launched nor closes
   their stdout files when a later launch fails or the wait is interrupted.
 - run_streme interrupted mid-run leaves STREME's truncated streme.txt.
-- run_sea / run_ame in --oc mode leave the table the failed binary wrote; run_ame
-  in --text mode writes non-table stdout to ame.tsv before refusing it.
+- run_sea / run_ame in --oc mode leave the table the failed binary wrote.
+
+A third case found here, run_ame writing non-table --text stdout to ame.tsv
+before refusing it, was fixed on main (2950673); its test stays as a plain
+regression test.
 """
 
 from __future__ import annotations
@@ -174,7 +177,7 @@ def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     """A permutation test runs the observed query against N null target sets.
     Parallelised over threads, each count must be its own target's.
 
-    Bug: tomtom.py:185-186 names the directory `tomtom_vs_<target.parent.name>`,
+    Bug: tomtom.py:191-192 names the directory `tomtom_vs_<target.parent.name>`,
     so nulls/null_0.meme and nulls/null_1.meme both run in q/tomtom_vs_nulls.
     Each call unlinks, TOMTOM writes, and the later writer's table is what both
     calls read: the counts come back [2, 2] or [1, 1], never [1, 2].
@@ -221,7 +224,7 @@ def test_sequential_match_counts_keep_each_targets_table_on_disk(tmp_path, monke
     """match_count's docstring: the default outdir is named for the target 'so
     repeated calls with one query and many targets do not overwrite each other'.
 
-    Bug (tomtom.py:185-186): for targets nulls/null_0.meme and nulls/null_1.meme
+    Bug (tomtom.py:191-192): for targets nulls/null_0.meme and nulls/null_1.meme
     both calls write q/tomtom_vs_nulls/tomtom.tsv. The counts are right, since
     each is read before the next call; the null_0 detail on disk is gone.
     """
@@ -273,7 +276,7 @@ def test_a_pool_of_match_counts_on_targets_in_one_directory_stays_separate(
     tmp_path, monkeypatch
 ):
     """The permutation test's realistic shape: `Pool.map(match_count, nulls)`.
-    Same defect as the threaded test (tomtom.py:185-186), across processes."""
+    Same defect as the threaded test (tomtom.py:191-192), across processes."""
     global _POOL_FAKE
     ctx = multiprocessing.get_context("fork")
     bindir = _meme_bin(tmp_path, "tomtom")
@@ -355,7 +358,7 @@ def test_concurrent_oc_scans_into_one_directory_keep_their_own_hits(
 ):
     """Two scans run at once, each writing its own out_tsv in one directory.
 
-    Bug: fimo.py:186 runs FIMO in `<parent>/.<out_tsv.stem>_fimo_oc`. For
+    Bug: fimo.py:187 runs FIMO in `<parent>/.<out_tsv.stem>_fimo_oc`. For
     out/hits.tsv and out/hits.txt that is the same directory: the later FIMO
     overwrites fimo.tsv and both outputs receive its hits. The caller sees no
     error, and one sample's table holds the other sample's sequences.
@@ -436,7 +439,7 @@ def test_an_oc_copy_that_fails_part_way_leaves_nothing_at_out_tsv(
 ):
     """run_fimo's docstring: 'A run that raises leaves nothing at out_tsv'.
 
-    Bug: fimo.py:207-211 opens out_tsv itself for writing and copies line by
+    Bug: fimo.py:208-212 opens out_tsv itself for writing and copies line by
     line (--text mode, by contrast, writes beside it and renames). When the
     copy fails -- ENOSPC here, equally an interrupt -- out_tsv holds the header
     and whatever rows were written: a well-formed table with hits missing,
@@ -601,7 +604,7 @@ def _merged(names_by_chunk) -> str:
     "their stdout files open when a later Popen raises",
 )
 def test_a_failed_chunk_launch_reaps_the_chunks_already_running(tmp_path, monkeypatch):
-    """Bug: fimo.py:281-294 launches each chunk in a loop with no cleanup. When
+    """Bug: fimo.py:282-295 launches each chunk in a loop with no cleanup. When
     Popen for chunk 2 raises (EAGAIN at the process limit, EMFILE, ENOMEM),
     the exception propagates past chunks 0 and 1: they keep running
     unwaited -- the very thing the collection loop's comment says the source
@@ -635,7 +638,7 @@ def test_a_failed_chunk_launch_reaps_the_chunks_already_running(tmp_path, monkey
     "stdout files open when waiting on one chunk is interrupted",
 )
 def test_an_interrupted_parallel_scan_reaps_every_chunk(tmp_path, monkeypatch):
-    """Bug: fimo.py:298-300 waits for the chunks one at a time with no
+    """Bug: fimo.py:299-301 waits for the chunks one at a time with no
     try/finally. Ctrl-C while waiting on chunk 0 propagates at once; chunks 1-3
     are never waited for (nor killed) and every stdout file stays open."""
     fasta, db, bindir = _parallel_inputs(tmp_path)
@@ -821,7 +824,7 @@ def test_a_failed_oc_sea_run_leaves_no_table_for_a_retry_to_find(tmp_path, monke
     "nothing was enriched"'; run_sea's comment: a table 'must not outlive a
     failed one'.
 
-    Bug: sea.py:172 removes the EARLIER run's sea.tsv before launching,
+    Bug: sea.py:185 removes the EARLIER run's sea.tsv before launching,
     but not the one this failed run wrote under --oc. A resumed pipeline that
     skips outdirs holding sea.tsv reads it as an empty, valid result.
     """
@@ -907,19 +910,15 @@ def test_a_failed_oc_ame_run_leaves_no_table_for_a_retry_to_find(tmp_path, monke
     assert not tsv.exists(), f"a failed run left ame.tsv: {tsv.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame --text writes AME's stdout to ame.tsv before checking it is a "
-    "table, so the AmeError leaves that stdout as ame.tsv",
-)
 def test_a_text_ame_run_that_prints_no_table_leaves_no_ame_tsv(tmp_path, monkeypatch):
     """AME exits 0 having printed something that is not a table -- its version,
     for `extra=["--version"]`. run_ame raises AmeError, correctly.
 
-    Bug: ame.py:155-156 writes stdout to ame.tsv first and checks it second,
-    so the version string is left as ame.tsv (run_sea checks before writing,
-    sea.py:200-204, for exactly this). The comment at ame.py:130 promises 'no
-    stale table after a failure'.
+    run_ame once wrote stdout to ame.tsv first and checked it second, so the
+    version string was left as ame.tsv. Seen to fail on that code (this was a
+    strict xfail until main's 2950673 moved the check before the write at
+    ame.py:155-160, as run_sea does at sea.py:229-233); it now guards the fix
+    in the retry shape: a good run, then the failing one into the same outdir.
     """
     bindir = _meme_bin(tmp_path, "ame")
     s = _fasta(tmp_path / "s.fa", "s1")
