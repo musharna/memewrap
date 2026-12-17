@@ -385,12 +385,7 @@ def test_tomtom_never_puts_a_dash_leading_path_where_tomtom_reads_options(
     assert [a for a in positional if a.startswith("-")] == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame passes a sequence/motif path starting with '-' bare; AME "
-    "parses it as an option and exits 1 with its usage text",
-)
+# Was xfail(strict=True) until #36 fixed the bug; now a regression guard.
 def test_ame_never_puts_a_dash_leading_path_where_ame_reads_options(
     tmp_path, monkeypatch, fake
 ):

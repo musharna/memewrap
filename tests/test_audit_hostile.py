@@ -713,11 +713,7 @@ def test_sea_on_a_database_with_a_latin1_motif_name_returns_its_table(tmp_path, 
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=f"run_ame: {_UTF8}; a Latin-1 motif name in the database crashes the run",
-)
+# Was xfail(strict=True) until #36 fixed the bug; now a regression guard.
 def test_ame_on_a_database_with_a_latin1_motif_name_returns_its_table(tmp_path, fake):
     p, c, m = _inputs(tmp_path / "in")
     f = fake("ame")
@@ -918,7 +914,7 @@ def test_run_tomtom_compares_motif_files_whose_relative_names_start_with_a_dash(
     )
 
 
-@pytest.mark.xfail(strict=True, raises=AmeError, reason=f"run_ame: {_DASH}")
+# Was xfail(strict=True) until #36 fixed the bug; now a regression guard.
 def test_run_ame_tests_inputs_whose_relative_names_start_with_a_dash(
     tmp_path, fake, monkeypatch
 ):
