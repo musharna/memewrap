@@ -324,12 +324,6 @@ def test_verify_meme_db_records_and_require_messages(tmp_path):
     assert str(e.value) == f"motif database does not exist: {gone}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="motifdb.py:29 _VERSION_RE's \\s+ crosses the line break: a bare "
-    "'MEME version' line takes the NEXT line's first token as the version",
-)
 def test_a_meme_version_line_without_a_number_has_no_version(tmp_path):
     good = tmp_path / "good.meme"
     good.write_text("MEME version 4\n\nALPHABET= ACGT\n\nMOTIF M1 alt\n")
@@ -338,17 +332,11 @@ def test_a_meme_version_line_without_a_number_has_no_version(tmp_path):
     bare = tmp_path / "bare.meme"
     bare.write_text("MEME version\n\nALPHABET= ACGT\n\nMOTIF M1 alt\n")
     rec = verify_meme_db(bare)
-    # Observed: meme_version == "ALPHABET=", so .ok is True and require() passes.
+    # Regression: _VERSION_RE once crossed the line break and read "ALPHABET=".
     assert rec.meme_version is None
     assert rec.ok is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="motifdb.py:28 _MOTIF_RE's \\s+ crosses the line break: a 'MOTIF' "
-    "line with no identifier is counted as a motif",
-)
 def test_a_motif_line_without_an_identifier_is_not_counted(tmp_path):
     head = "MEME version 4\n\nALPHABET= ACGT\n\n"
     matrix = "letter-probability matrix: alength= 4 w= 1 nsites= 1 E= 0\n0.25 0.25 0.25 0.25\n"
@@ -358,7 +346,7 @@ def test_a_motif_line_without_an_identifier_is_not_counted(tmp_path):
 
     nameless = tmp_path / "nameless.meme"
     nameless.write_text(head + "MOTIF\n" + matrix)
-    # Observed: n_motifs == 1 ("MOTIF\nl" matches), so require() accepts it.
+    # Regression: _MOTIF_RE once crossed the line break and counted this as 1.
     assert verify_meme_db(nameless).n_motifs == 0
 
 
@@ -468,7 +456,7 @@ def _table_naming_target(argv: list[str]) -> str:
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="tomtom.py:185 match_count's default outdir is keyed on the target's "
+    reason="tomtom.py:206 match_count's default outdir is keyed on the target's "
     "DIRECTORY, so two targets in one directory share an outdir and the second "
     "comparison overwrites the first's tomtom.tsv",
 )
@@ -495,12 +483,6 @@ def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake, 
     assert read_tomtom(observed_tsv)["Target_ID"].tolist() == ["observed"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tomtom.py:135 read_tomtom infers Query_ID's dtype, so numeric-looking "
-    "IDs '1' and '01' both read as 1 and match_count counts them once",
-)
 def test_numeric_looking_query_ids_are_counted_as_distinct(tmp_path, fake, bindir):
     q, t = _files(tmp_path / "in", "q.meme", "t.meme")
 
@@ -513,7 +495,7 @@ def test_numeric_looking_query_ids_are_counted_as_distinct(tmp_path, fake, bindi
 
     fake.writes = {"tomtom.tsv": table("1", "01")}
     tsv = tmp_path / "b" / "tomtom.tsv"
-    # Observed: 1, and read_tomtom gives Query_ID == [1, 1].
+    # Regression: read_tomtom once inferred Query_ID as int, giving [1, 1] and 1.
     assert match_count(q, t, outdir=tmp_path / "b", meme_bin=bindir) == 2
     assert read_tomtom(tsv)["Query_ID"].tolist() == ["1", "01"]
 
@@ -765,12 +747,6 @@ def test_run_ame_argv_and_the_table_it_writes_and_reads(tmp_path, fake, bindir):
     assert list(df["E-value"]) == pytest.approx([1.62e-94, 2.0], rel=1e-12, abs=0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ame.py:156 run_ame writes AME's stdout to ame.tsv BEFORE checking it "
-    "is a table, so an AmeError leaves that stdout behind as ame.tsv",
-)
 def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, bindir):
     p = _fasta(tmp_path / "p.fa", [("a", "ACGT" * 10)])
     (m,) = _files(tmp_path / "db", "a.meme")
@@ -788,7 +764,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
         f"ame exited 0 but produced no results table at {tsv}\n"
         f"  command: {' '.join(argv)}\n  stderr: "
     )
-    # Observed: ame.tsv holds that stdout, and read_ame(tsv) reads both rows.
+    # Regression: run_ame once wrote that stdout to ame.tsv before checking it.
     assert not tsv.exists()
 
 
@@ -800,7 +776,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="sea.py:194 run_sea(text=False) raises SeaError on a "
+                reason="sea.py:223 run_sea(text=False) raises SeaError on a "
                 "non-zero exit but leaves the header-only sea.tsv SEA wrote, "
                 "which reads as 'nothing enriched'",
             ),
@@ -810,7 +786,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
             marks=pytest.mark.xfail(
                 strict=True,
                 raises=AssertionError,
-                reason="ame.py:149 run_ame(text=False) raises AmeError on a "
+                reason="ame.py:158 run_ame(text=False) raises AmeError on a "
                 "non-zero exit but leaves the header-only ame.tsv AME wrote, "
                 "which reads as 'nothing enriched'",
             ),
@@ -969,7 +945,7 @@ def test_run_fimo_failure_messages_and_what_each_leaves(tmp_path, fake, bindir):
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="fimo.py:202 run_fimo's --oc postcondition checks that <workdir>/fimo.tsv "
+    reason="fimo.py:203 run_fimo's --oc postcondition checks that <workdir>/fimo.tsv "
     "exists, not that this run wrote it, so a rerun that writes none returns the "
     "earlier run's hits",
 )
@@ -1057,13 +1033,6 @@ def test_build_feature_matrix_is_the_max_per_pair_in_the_callers_order(tmp_path)
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fimo.py:347 build_feature_matrix reads sequence_name with inferred "
-    "dtype, so numeric FASTA names (e.g. '839580') become ints, never match the "
-    "caller's string gene_ids, and the matrix is silently all zero",
-)
 def test_numeric_sequence_names_still_land_in_the_matrix(tmp_path):
     def table(*names):
         return FIMO_HEADER + "".join(
@@ -1082,5 +1051,5 @@ def test_numeric_sequence_names_still_land_in_the_matrix(tmp_path):
     numeric.write_text(table("839580", "007"))
     # Gene IDs as they appear in the FASTA headers FIMO scanned.
     X = build_feature_matrix(numeric, ["007", "839580"], ["PLANTED1"])
-    # Observed: [[0.0], [0.0]].
+    # Regression: sequence_name was once read as int, giving [[0.0], [0.0]].
     np.testing.assert_array_equal(X, [[16.0], [16.0]])
