@@ -670,12 +670,7 @@ FIMO_ROWS = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo (--oc mode) never clears its .<stem>_fimo_oc workdir, so a "
-    "FIMO that exits 0 without writing fimo.tsv returns the earlier run's hits",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_fimo_exiting_0_without_a_table_raises_even_after_an_earlier_run(
     tmp_path, fake_binary
 ):
