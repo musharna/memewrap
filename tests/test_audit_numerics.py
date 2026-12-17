@@ -392,12 +392,7 @@ def test_read_tomtom_returns_motif_ids_as_written(tmp_path):
     assert df["Query_ID"].tolist() == ["007"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count accepts q_thresh=nan (its tomtom_thresh < q_thresh "
-    "guard is False for NaN) and returns 0, as if nothing matched",
-)
+# Was xfail(strict=True) until #31 fixed the bug; now a regression guard.
 def test_match_count_refuses_a_nan_q_thresh(tmp_path, meme, inputs):
     """A computed threshold that came out NaN (0/0 in numpy, a missing value)
     must not read as "no query motif matched". Positive control: the same table

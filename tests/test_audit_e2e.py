@@ -1014,11 +1014,7 @@ def test_a_motif_id_starting_with_hash_survives_the_default_scan(meme, inputs):
     assert build_feature_matrix(oc, ["s1"], ["#1"]).tolist() == [[16.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom drops every line starting with '#', so match_count returns 0 for a query motif whose ID starts with '#'",
-)
+# Was xfail(strict=True) until #31 fixed the bug; now a regression guard.
 def test_match_count_counts_a_query_motif_whose_id_starts_with_hash(meme, inputs):
     """_table.py:72, reached through match_count. TOMTOM's trailer follows a
     blank line, but every `#`-led line is dropped, and a row for query `#1`
@@ -1033,11 +1029,7 @@ def test_match_count_counts_a_query_motif_whose_id_starts_with_hash(meme, inputs
         assert match_count(q, inputs.db, meme_bin=meme.bindir) == 1, qid
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="match_count accepts q_thresh=nan (every comparison with NaN is False) and returns 0 matches instead of raising",
-)
+# Was xfail(strict=True) until #31 fixed the bug; now a regression guard.
 def test_match_count_refuses_a_nan_threshold(meme, inputs):
     """tomtom.py:180. `tomtom_thresh < nan` is False, so the guard passes, TOMTOM
     runs, and `q-value < nan` keeps no row: the count is 0 for a self-match at
