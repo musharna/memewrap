@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import write_fasta
+from conftest import completed, write_fasta
 from memewrap.ame import AME_DTYPES, AmeError, run_ame
 from memewrap.fimo import FimoError, run_fimo, run_fimo_parallel
 from memewrap.motifdb import verify_meme_db
@@ -76,7 +76,11 @@ class FakeRun:
 
 
 def _reply(rc: int = 0, stdout: str = "", stderr: str = "", write=None):
-    """A reply that optionally writes `{relative name: text}` into `--oc`/`-oc`."""
+    """A reply that optionally writes `{relative name: text}` into `--oc`/`-oc`.
+
+    Built through `conftest.completed`, so stdout and stderr come back as the
+    type the real subprocess.run gives for the wrapper's own kwargs (bytes
+    unless it asked for text); test_fakes.py holds that against a real child."""
 
     def reply(cmd, kwargs):
         if write:
@@ -84,7 +88,7 @@ def _reply(rc: int = 0, stdout: str = "", stderr: str = "", write=None):
             oc = Path(cmd[cmd.index(flag) + 1])
             for name, text in write.items():
                 (oc / name).write_text(text)
-        return subprocess.CompletedProcess(cmd, rc, stdout, stderr)
+        return completed(cmd, rc, stdout, stderr, kwargs)
 
     return reply
 
@@ -275,7 +279,7 @@ def test_tomtom_a_targets_list_survives_a_retry_unchanged(tmp_path, fake_run):
 def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
     tmp_path, fake_run
 ):
-    """tomtom.py:102-109. run_tomtom removes an EARLIER table before launch but
+    """tomtom.py:107-114. run_tomtom removes an EARLIER table before launch but
     never removes one written by the run that fails, so a TOMTOM that writes
     tomtom.tsv and then exits non-zero (the HTML step is after the TSV, as with
     SEA's and AME's broken bioconda template) leaves that table in outdir after
@@ -316,7 +320,7 @@ def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
 def test_match_count_two_targets_in_one_directory_do_not_share_an_outdir(
     tmp_path, fake_run
 ):
-    """tomtom.py:182-186. The comment says the parent's name is used "when the
+    """tomtom.py:203-207. The comment says the parent's name is used "when the
     file itself is a generic streme.txt", and the docstring promises repeated
     calls with one query and many targets do not overwrite each other; the code
     uses the parent's name for EVERY target. match_count(q, "db/jaspar.meme")
@@ -330,7 +334,7 @@ def test_match_count_two_targets_in_one_directory_do_not_share_an_outdir(
         oc = Path(cmd[cmd.index("-oc") + 1])
         target = Path(cmd[-1]).stem
         (oc / "tomtom.tsv").write_text(_tt_table(("M1", target, 0.01)))
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        return completed(cmd, 0, "", "", kwargs)
 
     fake_run.replies = [table_for_target] * 4
 
@@ -388,7 +392,7 @@ def test_fimo_text_a_retry_after_an_interrupted_scan_leaves_only_the_retrys_tabl
 
     def full(cmd, kwargs):
         kwargs["stdout"].write(FIMO_HEADER + _fimo_row("s0") + _fimo_row("s1"))
-        return subprocess.CompletedProcess(cmd, 0, None, "")
+        return completed(cmd, 0, None, "", kwargs)
 
     fake_run.replies = [interrupted, full]
     with pytest.raises(KeyboardInterrupt):
@@ -415,9 +419,9 @@ def test_fimo_text_a_retry_after_an_interrupted_scan_leaves_only_the_retrys_tabl
 def test_fimo_oc_a_rerun_that_writes_no_table_is_an_error_not_the_last_runs_hits(
     tmp_path, fake_run
 ):
-    """fimo.py:186-207. out_tsv is unlinked before launch (line 170), but the
+    """fimo.py:187-208. out_tsv is unlinked before launch (line 171), but the
     hidden `--oc` workdir `.<stem>_fimo_oc/fimo.tsv` it is copied FROM is
-    never removed before FIMO runs (line 198). On a
+    never removed before FIMO runs (line 199). On a
     rerun into the same out_tsv, FIMO exiting 0 without writing fimo.tsv passes
     the "wrote no fimo.tsv" check on the stale file, and run_fimo copies the
     earlier run's hits to out_tsv as this run's: the postcondition miss the
@@ -579,7 +583,7 @@ def test_fimo_parallel_a_retry_after_a_failed_chunk_equals_a_clean_run(
 def test_fimo_parallel_a_failed_launch_reaps_the_chunks_already_running(
     tmp_path, fake_popen
 ):
-    """fimo.py:286-294. If Popen raises for chunk k (fork/exec failing under
+    """fimo.py:287-295. If Popen raises for chunk k (fork/exec failing under
     EMFILE or ENOMEM -- one fd per chunk is held open, so a large n_chunks
     makes EMFILE likely), the OSError leaves the launch loop with chunks
     0..k-1 still running, never waited (zombies), their `fimo_i.txt` handles
@@ -677,7 +681,7 @@ def test_sea_retry_to_exhaustion_leaves_no_table_then_a_retry_succeeds(
     "which reads as 'nothing enriched'",
 )
 def test_sea_oc_a_failed_run_leaves_no_table(tmp_path, fake_run):
-    """sea.py:193-199. On the bioconda 5.5.9 build the module docstring names,
+    """sea.py:223-228. On the bioconda 5.5.9 build the module docstring names,
     `sea --oc` writes a header-only sea.tsv, then fails on its HTML template and
     exits 1. run_sea raises SeaError but leaves that file, which read_sea
     returns as an empty, well-typed frame: "no motif enriched". The module
@@ -728,17 +732,12 @@ def test_ame_the_same_call_twice_sends_one_argv_and_returns_each_runs_table(
     assert _listing(out) == ["ame.tsv"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame writes AME's stdout to ame.tsv before checking it is a "
-    "table, so an exit-0 run without one leaves that stdout as ame.tsv",
-)
 def test_ame_text_a_zero_exit_without_a_table_leaves_no_ame_tsv(tmp_path, fake_run):
-    """ame.py:155-162. run_ame writes proc.stdout to ame.tsv on every zero
-    exit, THEN raises AmeError "produced no results table at <ame.tsv>" -- with
-    the non-table stdout sitting at that very path. run_sea fixed this exact
-    order (write only after the RANK check; 12-09 lesson); run_ame's comment
-    says "as in run_sea" but the fix was not carried over. `--version` in
+    """run_ame used to write proc.stdout to ame.tsv on every zero exit, THEN
+    raise AmeError "produced no results table at <ame.tsv>" -- with the
+    non-table stdout sitting at that very path. Found by this audit as a strict
+    xfail; main fixed it independently (the stdout is written only when it
+    starts with AME's header), so this now guards the fix. `--version` in
     `extra` is the trigger the SEA tests use: SEA 5.5.9 prints the version and
     exits 0, and AME shares that option handling."""
     p, c, db, bindir = _enrichment_inputs(tmp_path, "ame")
@@ -756,20 +755,24 @@ def test_ame_text_a_zero_exit_without_a_table_leaves_no_ame_tsv(tmp_path, fake_r
     assert not good.exists(), f"a run that raised left ame.tsv: {good.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame --oc leaves the ame.tsv a failing AME wrote after AmeError",
-)
-def test_ame_oc_a_failed_run_leaves_no_table(tmp_path, fake_run):
-    """ame.py:148-154. What bioconda AME 5.5.9 does under --oc (recorded in
-    test_ame.py's oc test): writes a 0-byte ame.tsv, then fails on the HTML
-    template and exits 1. run_ame raises AmeError and leaves that file; its
-    own comment promises "no stale table after a failure", and run_streme
-    removes its tool's file on the same path. A later read_ame of it raises
-    pandas' EmptyDataError rather than naming the failed run."""
+def test_ame_oc_a_failed_rerun_leaves_ames_own_file_never_the_earlier_table(
+    tmp_path, fake_run
+):
+    """What bioconda AME 5.5.9 does under --oc (recorded in test_ame.py's oc
+    test): writes a 0-byte ame.tsv, then fails on the HTML template and exits
+    1. run_ame's docstring states the contract: a call that raises never
+    leaves an EARLIER run's ame.tsv, but under --oc may leave the one AME
+    itself wrote. This audit first recorded the leftover as a defect; main has
+    since documented it as intended, so this pins the documented contract --
+    the earlier run's table is gone, and what remains is AME's 0 bytes.
+
+    The first failure writes nothing (AME refusing an option before it touches
+    --oc), so only the wrapper's own removal can clear the earlier table."""
     p, c, db, bindir = _enrichment_inputs(tmp_path, "ame")
     out = tmp_path / "out"
     fake_run.replies = [
+        _reply(write={"ame.tsv": AME_TABLE}),
+        _reply(rc=1, stderr="FATAL: Unknown option --bogus\n"),
         _reply(write={"ame.tsv": AME_TABLE}),
         _reply(rc=1, stderr=TEMPLATE_ERROR, write={"ame.tsv": ""}),
     ]
@@ -780,7 +783,13 @@ def test_ame_oc_a_failed_run_leaves_no_table(tmp_path, fake_run):
     with pytest.raises(AmeError) as e:
         run_ame(p, db, out, control=c, text=False, meme_bin=bindir)
     assert str(e.value).splitlines()[0] == "ame exited 1"
-    assert not tsv.exists(), f"after AmeError ame.tsv holds {tsv.read_text()!r}"
+    assert _listing(out) == [], "the earlier run's table outlived the failure"
+
+    assert run_ame(p, db, out, control=c, text=False, meme_bin=bindir) == tsv
+    with pytest.raises(AmeError) as e:
+        run_ame(p, db, out, control=c, text=False, meme_bin=bindir)
+    assert str(e.value).splitlines()[0] == "ame exited 1"
+    assert tsv.read_bytes() == b"", "the earlier run's table outlived the failure"
 
 
 # --------------------------------------------------------------------------
