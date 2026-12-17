@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`read_tomtom` keeps a row whose motif ID starts with `#`.** TOMTOM accepts
+  `MOTIF #1` and writes "#1" at the start of its rows, and the row was dropped as if it
+  were TOMTOM's `#` provenance trailer, so `match_count` did not count that motif (0
+  instead of 1 for a motif matching itself). `read_tomtom` now reads the lines that
+  hold a tab (TOMTOM's header and rows; its blank separator and trailer hold none).
+  Seen with bioconda TOMTOM 5.5.9. `read_sea`, `read_ame` and `build_feature_matrix`
+  are unchanged.
+- **`match_count` refuses a NaN `q_thresh` or `tomtom_thresh` with `ValueError`.** NaN
+  passed the `tomtom_thresh >= q_thresh` check (every comparison with it is false): a
+  NaN `q_thresh` returned 0 whatever TOMTOM found, and a NaN `tomtom_thresh` reached
+  TOMTOM as `-thresh nan`.
 - **`run_sea` refuses `extra` given as one string instead of dropping it.**
   `extra="--noseqs"` was appended as `list(extra)`, eight one-character arguments, and
   SEA 5.5.9 ignores stray positional arguments and exits 0, so the flags were lost and
@@ -43,7 +54,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   `Query_ID`/`Target_ID` are now always strings (`"1"`, not `1`); `build_feature_matrix`
   matches `str(id)` against FIMO's names, so numeric IDs still find all-numeric names
   and `"0012"` no longer equals `12`. A row whose first field begins with `#` is still
-  read as provenance and dropped.
+  read as provenance and dropped (except by `read_tomtom`; see above).
 - **`run_ame` no longer leaves an `ame.tsv` behind when AME exits 0 without a
   table.** In text mode `run_ame` wrote AME's stdout to `<outdir>/ame.tsv` before
   checking that it was a table, so after raising `AmeError` ("exited 0 but produced no
