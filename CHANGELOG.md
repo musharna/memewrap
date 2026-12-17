@@ -87,6 +87,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
   result. Stdout is now written only when it is a table, as `run_sea` has done since
   the same fix. The exception and its message are unchanged.
+- **`run_ame` accepts a relative sequence or motif path that starts with `-`.** AME
+  reads its inputs positionally and has no `--` separator. A sequence file named
+  `-p.fa` (or `./-p.fa`, which `Path` shortens to `-p.fa`) was parsed as options:
+  AME 5.5.9 printed its usage and exited 1, and the wrapper raised `AmeError` for a
+  file that exists. Such paths are now passed as `./-p.fa`. Other paths reach AME
+  unchanged.
+- **`run_ame` no longer raises `UnicodeDecodeError` when AME prints bytes that are not
+  UTF-8.** AME copies motif IDs into its table byte for byte, and prints motif file
+  names on stderr. So a Latin-1 motif file, or a file name that is not UTF-8, made
+  `run_ame` raise `UnicodeDecodeError` even when AME succeeded, or in place of
+  `AmeError` when it failed. AME's table is now copied to `ame.tsv` as bytes, without
+  decoding, so text mode and `--oc` write the same bytes. Stderr is decoded as UTF-8
+  with replacement characters, for the `AmeError` message only. A UTF-8 table is
+  unchanged, except that `\r` is no longer translated to `\n` (AME 5.5.9 on Linux
+  prints none). `read_ame` still reads `ame.tsv` as text in the locale's encoding, so
+  under a UTF-8 locale it raises `UnicodeDecodeError` on such a table; the file itself
+  is intact.
 - **`verify_meme_db` no longer raises when the file disappears while it is checked.**
   It asked `is_file()` and then read the path, so a file removed, or replaced by a
   directory, in between (a concurrent cleanup or re-download) raised

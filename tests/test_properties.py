@@ -163,16 +163,26 @@ class FakeRun:
                 oc.mkdir(parents=True, exist_ok=True)
                 for name, text in self.oc_files.items():
                     (oc / name).write_text(text)
+        # Text only when the call asks for it, as subprocess.run decides;
+        # otherwise the binary's output comes back as bytes.
+        as_text = any(
+            kw.get(k) for k in ("text", "universal_newlines", "encoding", "errors")
+        )
+        stdout, stderr = (
+            (self.stdout, self.stderr)
+            if as_text
+            else (self.stdout.encode(), self.stderr.encode())
+        )
         sink = kw.get("stdout")
         if hasattr(sink, "write"):
-            sink.write(self.stdout)
+            sink.write(stdout)
             out = None
         elif kw.get("capture_output") or sink is subprocess.PIPE:
-            out = self.stdout
+            out = stdout
         else:
             out = None
         piped = kw.get("capture_output") or kw.get("stderr") is subprocess.PIPE
-        err = self.stderr if piped else None
+        err = stderr if piped else None
         if kw.get("check") and self.returncode:
             raise subprocess.CalledProcessError(self.returncode, argv, out, err)
         return subprocess.CompletedProcess(argv, self.returncode, out, err)
