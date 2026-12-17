@@ -309,13 +309,7 @@ def _fastas(d: Path) -> tuple[Path, Path]:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_streme decodes STREME's stderr as strict UTF-8 (subprocess.run "
-    "text=True), so a diagnostic quoting a non-UTF-8 path raises "
-    "UnicodeDecodeError, not StremeError",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_streme_failure_quoting_a_non_utf8_path_is_a_StremeError(tmp_path, fake_meme):
     fake_meme.returncode = 1
 

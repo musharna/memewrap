@@ -598,11 +598,7 @@ def test_run_tomtom_refuses_an_empty_target_list_before_launch(tmp_path, fake):
 _UTF8 = "subprocess text=True decodes the binary's output as strict UTF-8"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=f"run_streme: {_UTF8}; a Latin-1 byte in the FASTA hides STREME's error",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_streme_failing_on_a_latin1_fasta_raises_StremeError_with_its_reason(
     tmp_path, fake
 ):

@@ -807,12 +807,7 @@ def test_run_ame_leaves_no_ame_tsv_when_it_raises_as_run_sea_does(tmp_path, meme
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_streme creates outdir before find_tool, so a run refused for a "
-    "missing streme (meme_bin= argument) does not leave outdir as it was",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_run_streme_refused_before_launch_leaves_outdir_as_it_was(tmp_path, meme):
     """run_streme docstring: "Arguments refused before launch leave `outdir` as
     it was." README: a missing suite "fails at setup"."""

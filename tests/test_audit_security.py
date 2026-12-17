@@ -434,12 +434,7 @@ def test_streme_and_sea_take_dash_leading_paths_as_option_values(
 # so one latin-1 byte turns a finished run into a UnicodeDecodeError.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_streme decodes stderr strictly; a STREME warning quoting a "
-    "latin-1 FASTA header makes a successful run raise UnicodeDecodeError",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_streme_returns_its_motifs_when_a_warning_quotes_a_latin1_header(
     tmp_path, fake, utf8_locale
 ):
@@ -454,13 +449,7 @@ def test_streme_returns_its_motifs_when_a_warning_quotes_a_latin1_header(
     assert (out / "streme.txt").read_text() == STREME_TXT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_streme: a failed STREME whose stderr quotes a latin-1 header "
-    "raises UnicodeDecodeError, not StremeError, and skips the cleanup, leaving "
-    "STREME's 0-byte streme.txt (reads as 'no motifs')",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_a_failed_streme_with_latin1_stderr_is_a_StremeError_and_leaves_no_table(
     tmp_path, fake, utf8_locale
 ):

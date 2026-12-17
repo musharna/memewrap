@@ -383,15 +383,7 @@ def test_a_missing_binary_is_MemeToolNotFound_naming_it_and_where_searched(
     assert meme.argvs[0][0] == meme.exe(tool)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_streme creates outdir before looking up streme, so a missing binary "
-        "leaves a new outdir, against its docstring's 'Arguments refused before "
-        "launch leave outdir as it was'"
-    ),
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_a_missing_streme_leaves_outdir_as_it_was(tmp_path, meme):
     """streme.py:94 promises it; streme.py:118 makes outdir and :121 then
     looks streme up. Raised by the review job on #46. The other wrappers make
