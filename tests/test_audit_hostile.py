@@ -1158,12 +1158,7 @@ def test_find_tool_with_an_empty_meme_bin_returns_the_path_it_checked(
 # --- Bug 11, 12: verify_meme_db reports ok for files MEME rejects ---------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="verify_meme_db: `^MOTIF\\s+\\S` lets \\s+ cross a newline, so a "
-    "nameless MOTIF line counts as a motif",
-)
+# Was xfail(strict=True) until main's 020ee67 fixed the bug; now a regression guard.
 def test_verify_meme_db_does_not_count_a_MOTIF_line_with_no_name(tmp_path):
     """TOMTOM 5.5.9 on this file: "Motif file ... contains no valid motifs",
     exit 1. verify_meme_db says ok."""
@@ -1177,12 +1172,7 @@ def test_verify_meme_db_does_not_count_a_MOTIF_line_with_no_name(tmp_path):
     assert db.ok is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="verify_meme_db: `^MEME version\\s+(\\S+)` lets \\s+ cross a "
-    "newline, so a header with no version takes the next line's first word",
-)
+# Was xfail(strict=True) until main's 020ee67 fixed the bug; now a regression guard.
 def test_verify_meme_db_reads_no_version_from_a_header_without_one(tmp_path):
     """TOMTOM 5.5.9 on this file: "contains no valid motifs", exit 1.
     verify_meme_db reports meme_version='ALPHABET=' and ok."""
