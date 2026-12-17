@@ -364,22 +364,9 @@ LAUNCH_FAILURES = {
     "KeyboardInterrupt": KeyboardInterrupt,
 }
 
-_PART_LEFT = (
-    "run_fimo(text=True) leaves .<out_tsv>.part on disk when subprocess.run "
-    "raises (fimo.py:177-184 has no cleanup outside the returncode branch)"
-)
-
 
 @pytest.mark.parametrize("exc", list(LAUNCH_FAILURES))
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=_PART_LEFT))
-        if n == "fimo-text"
-        else n
-        for n in CASES
-    ],
-)
+@pytest.mark.parametrize("name", list(CASES))
 def test_a_raising_subprocess_holds_no_fd_and_leaves_no_file(
     name, exc, monkeypatch, inputs, bindir, tmp_path
 ):
@@ -576,13 +563,6 @@ def test_parallel_success_and_chunk_failure_close_every_file_and_reap_every_chil
     assert "fimo.tsv" not in os.listdir(out)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_fimo_parallel leaks the open fimo_<i>.txt handles and leaves "
-        "launched children unreaped when a later Popen raises (fimo.py:281-295)"
-    ),
-)
 @pytest.mark.parametrize(
     ("at", "err"),
     [
@@ -611,13 +591,6 @@ def test_a_failed_launch_closes_every_chunk_file_and_reaps_launched_children(
     assert [p.reaped for p in fake.launched] == [True] * at
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_fimo_parallel leaks every fimo_<i>.txt handle and leaves later "
-        "children unreaped when communicate() is interrupted (fimo.py:299-301)"
-    ),
-)
 def test_an_interrupted_collection_closes_every_chunk_file_and_reaps_every_child(
     monkeypatch, inputs, bindir, tmp_path
 ):

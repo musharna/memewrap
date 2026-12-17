@@ -598,11 +598,6 @@ def _merged(names_by_chunk) -> str:
 
 
 @pytest.mark.filterwarnings(NO_QVALUES_WARNING)
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel leaves already-launched FIMO chunks unreaped and "
-    "their stdout files open when a later Popen raises",
-)
 def test_a_failed_chunk_launch_reaps_the_chunks_already_running(tmp_path, monkeypatch):
     """Bug: fimo.py:282-295 launches each chunk in a loop with no cleanup. When
     Popen for chunk 2 raises (EAGAIN at the process limit, EMFILE, ENOMEM),
@@ -632,11 +627,6 @@ def test_a_failed_chunk_launch_reaps_the_chunks_already_running(tmp_path, monkey
 
 
 @pytest.mark.filterwarnings(NO_QVALUES_WARNING)
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel leaves the other FIMO chunks running and their "
-    "stdout files open when waiting on one chunk is interrupted",
-)
 def test_an_interrupted_parallel_scan_reaps_every_chunk(tmp_path, monkeypatch):
     """Bug: fimo.py:299-301 waits for the chunks one at a time with no
     try/finally. Ctrl-C while waiting on chunk 0 propagates at once; chunks 1-3

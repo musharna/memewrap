@@ -820,15 +820,6 @@ def test_a_failed_text_scan_names_the_command_and_leaves_no_file(tmp_path, meme)
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason=(
-        "run_fimo --oc never clears <parent>/.<stem>_fimo_oc/fimo.tsv, so after a "
-        "good run its 'exited 0 but wrote no fimo.tsv' check is unreachable and "
-        "the earlier run's hits come back as this run's"
-    ),
-)
 def test_an_oc_rerun_that_writes_no_table_raises_rather_than_returning_the_old_one(
     tmp_path, meme
 ):
@@ -949,14 +940,6 @@ def test_numeric_sequence_names_keep_their_hits(tmp_path):
     assert X.tolist() == [[16.0], [16.0]], f"hits lost: {X.tolist()}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "build_feature_matrix with a repeated gene_id leaves the earlier row "
-        "all-zero (the index dict keeps only the last position), with no error"
-    ),
-)
 def test_a_repeated_gene_id_is_refused_or_filled_not_silently_zeroed(tmp_path):
     """fimo.py:339. Rows are promised to "follow gene_ids exactly"; a repeated
     id gets a zero row that reads as "no hit". Either refusing the list or

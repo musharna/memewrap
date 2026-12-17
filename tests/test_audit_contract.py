@@ -563,12 +563,6 @@ def test_run_fimo_oc_and_text_argv_and_table(tmp_path, meme_bin, fake_run):
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo (--oc mode) never clears its .<stem>_fimo_oc workdir, so a "
-    "rerun that exits 0 without writing fimo.tsv returns the EARLIER run's hits "
-    "instead of raising 'fimo exited 0 but wrote no ...'",
-)
 def test_a_fimo_rerun_that_writes_no_table_raises_instead_of_returning_the_last(
     tmp_path, meme_bin, fake_run
 ):

@@ -946,11 +946,6 @@ def test_a_missing_streme_leaves_outdir_as_it_was(meme, inputs):
     assert not (inputs.root / "deep2").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo unlinks out_tsv before FIMO starts, so an out_tsv that names the motif file destroys the database",
-)
 def test_run_fimo_never_destroys_its_motif_database(meme, inputs):
     """fimo.py:171. Both input checks pass, then `out_tsv.unlink()` deletes the
     motif file, and the --oc copy writes FIMO's hits table where the database
@@ -969,11 +964,6 @@ def test_run_fimo_never_destroys_its_motif_database(meme, inputs):
     assert inputs.db.read_text() == original
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix maps each ID to its LAST position, so a repeated gene ID's earlier rows read as no hit",
-)
 def test_a_repeated_gene_id_gets_its_scores_in_every_row(meme, inputs):
     """fimo.py:339. `{str(g): i for i, g in enumerate(gene_ids)}` keeps the
     last index of a repeated ID. The docstring promises rows "follow gene_ids

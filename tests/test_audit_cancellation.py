@@ -357,11 +357,6 @@ def test_a_run_cut_short_mid_write_leaves_no_table(
 # ---------------------------------------------------------------------------
 
 
-@_xf(
-    "run_fimo(text=True) unlinks its .part file after a non-zero exit but not "
-    "when subprocess.run raises, so an interrupted scan leaves .<name>.part "
-    "holding FIMO's partial stdout beside out_tsv"
-)
 def test_run_fimo_text_interrupted_leaves_no_part_file(inputs, tmp_path, monkeypatch):
     fake = FakeRun()
     monkeypatch.setattr("memewrap.fimo.subprocess.run", fake)
@@ -576,11 +571,6 @@ def _good_parallel_run(inputs, out, bindir, ctl) -> None:
 
 
 @pytest.mark.filterwarnings(NO_QVALUE_WARNING)
-@_xf(
-    "run_fimo_parallel waits on its children one by one with no cleanup, so a "
-    "KeyboardInterrupt while waiting on chunk 0 leaves every child unkilled, "
-    "unreaped and writing into outdir, with their stdout files open"
-)
 def test_parallel_interrupted_while_waiting_stops_every_child(
     inputs, tmp_path, popen_ctl
 ):
@@ -600,11 +590,6 @@ def test_parallel_interrupted_while_waiting_stops_every_child(
 
 
 @pytest.mark.filterwarnings(NO_QVALUE_WARNING)
-@_xf(
-    "run_fimo_parallel launches children with no cleanup, so an interrupt while "
-    "launching chunk 2 leaves chunks 0-1 running unreaped and chunk 2's stdout "
-    "file open"
-)
 def test_parallel_interrupted_while_launching_stops_launched_children(
     inputs, tmp_path, popen_ctl
 ):
@@ -863,10 +848,6 @@ FIMO_STUB = _stub(
 )
 
 
-@_xf(
-    "run_fimo(text=True) leaves .<name>.part, holding the interrupted FIMO's "
-    "partial stdout, when SIGINT interrupts subprocess.run"
-)
 def test_real_sigint_during_run_fimo_text_leaves_no_part_file(
     inputs, tmp_path, monkeypatch, sigint_when
 ):
@@ -927,10 +908,6 @@ def test_real_parallel_one_child_sigkilled_reports_it_and_reaps_the_rest(
 
 
 @pytest.mark.filterwarnings(NO_QVALUE_WARNING)
-@_xf(
-    "run_fimo_parallel does not stop its children on KeyboardInterrupt: after "
-    "SIGINT to Python every FIMO child is still running, unreaped"
-)
 def test_real_sigint_during_parallel_scan_leaves_no_child_running(
     inputs, tmp_path, monkeypatch, sigint_when
 ):
