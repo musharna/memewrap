@@ -24,13 +24,14 @@ from both query and target.
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 from pathlib import Path
 
 import pandas as pd
 
-from ._table import read_meme_table
+from ._table import csv_options
 from .tools import find_tool
 
 __all__ = ["TomtomError", "run_tomtom", "match_count"]
@@ -128,17 +129,26 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
         # Tomtom (Motif Comparison Tool): Version 5.5.9 ...
         # The format of this file is described at ...
 
-    The hash lines are dropped by line and pandas' default `skip_blank_lines`
-    drops the separator. `Query_ID` and `Target_ID` are read as the text TOMTOM
-    printed: a motif named `1`, `NA` or `MA#1` keeps that name (see
-    `memewrap._table` for what pandas' defaults made of each). The source additionally called
+    The hash lines are dropped by line and the blank separator with them: the
+    table is the lines that hold a tab (the header and every row hold nine, the
+    separator and trailer none). Selecting by tab rather than by a leading `#`
+    keeps a row whose motif ID starts with `#` -- TOMTOM accepts `MOTIF #1` and
+    writes "#1" -- which `memewrap._table.read_meme_table` drops. `Query_ID` and
+    `Target_ID` are read as the text TOMTOM printed: a motif named `1`, `NA`,
+    `MA#1` or `#1` keeps that name (see `memewrap._table` for what pandas'
+    defaults made of each). The source additionally called
     `dropna(subset=["Query_ID"])` to clear a phantom NaN row; mutation testing
     showed that removing it changes nothing on real output, so it is not carried
     over. `test_the_trailing_comment_block_is_dropped` still asserts the
     phantom row is absent -- the behaviour is what matters, and pandas' handling
     of it is a dependency detail that could change.
     """
-    return read_meme_table(tsv, _TOMTOM_TEXT_COLUMNS)
+    with open(tsv) as fh:
+        rows = [line for line in fh if "\t" in line]
+    columns = rows[0].rstrip("\r\n").split("\t") if rows else []
+    return pd.read_csv(
+        io.StringIO("".join(rows)), **csv_options(columns, _TOMTOM_TEXT_COLUMNS)
+    )
 
 
 def match_count(
@@ -177,6 +187,11 @@ def match_count(
     `outdir` defaults to a directory beside the query, named for the target, so
     repeated calls with one query and many targets do not overwrite each other.
     """
+    for name, value in (("q_thresh", q_thresh), ("tomtom_thresh", tomtom_thresh)):
+        # NaN is the one number unequal to itself. Every comparison with it is
+        # False, so it would pass the guard below and count nothing.
+        if value != value:
+            raise ValueError(f"{name} is NaN; a threshold must be a number")
     if tomtom_thresh < q_thresh:
         raise ValueError(
             f"tomtom_thresh ({tomtom_thresh}) is below q_thresh ({q_thresh}): "

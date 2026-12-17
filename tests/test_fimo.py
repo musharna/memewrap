@@ -1255,13 +1255,12 @@ class HangingPopen:
     """`subprocess.Popen` whose chunks are real processes that would run for a
     minute: a chunk the wrapper abandons is still running when the test looks.
     `raise_at` names a chunk whose launch raises instead; `interrupt_at` one
-    whose first wait raises KeyboardInterrupt."""
+    whose wait (communicate) raises KeyboardInterrupt once."""
 
     raise_at: str | None = None
     interrupt_at: str | None = None
     procs: list[subprocess.Popen] = field(default_factory=list)
     stdouts: list = field(default_factory=list)
-    stderrs: list = field(default_factory=list)
 
     def popen(self, cmd, **kwargs):
         chunk = Path(cmd[-1]).name
@@ -1270,26 +1269,27 @@ class HangingPopen:
         stub = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(60)"]
         p = _REAL_POPEN(stub, **kwargs)
         if chunk == self.interrupt_at:
-            real_wait = p.wait
+            real_communicate = p.communicate
 
             def interrupted_once(*a, **k):
-                p.wait = real_wait
+                p.communicate = real_communicate
                 raise KeyboardInterrupt
 
-            p.wait = interrupted_once
+            p.communicate = interrupted_once
         self.procs.append(p)
         self.stdouts.append(kwargs["stdout"])
-        self.stderrs.append(kwargs["stderr"])
         return p
 
 
+# kwargs, not instances: an instance built at import keeps its `procs` across
+# runs of the same test in one process (mutmut calls pytest.main repeatedly).
 @pytest.mark.parametrize(
-    "hang",
-    [HangingPopen(raise_at="chunk_2.fa"), HangingPopen(interrupt_at="chunk_0.fa")],
+    "where",
+    [{"raise_at": "chunk_2.fa"}, {"interrupt_at": "chunk_0.fa"}],
     ids=["launch-raises", "wait-interrupted"],
 )
 def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
-    tmp_path, fake_popen, monkeypatch, hang
+    tmp_path, fake_popen, monkeypatch, where
 ):
     """Chunks are launched one by one and then waited for. An exception in
     either loop -- Popen raising EMFILE on chunk 2 (a large n_chunks against
@@ -1298,6 +1298,7 @@ def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
     running, unwaited, its output file open. Each is now killed, reaped and
     closed, and the exception reaches the caller unchanged. The positive
     control is the same scan with FIMO answering."""
+    hang = HangingPopen(**where)
     fa, db = _corpus(tmp_path, 4, carriers={0, 1, 2, 3})
     out = tmp_path / "scan"
     monkeypatch.setattr("memewrap.fimo.subprocess.Popen", hang.popen)
@@ -1309,7 +1310,7 @@ def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
         # returncode is set only by a wait; this test never waits on them.
         assert [p.returncode for p in hang.procs] == [-9] * len(hang.procs)
         assert all(fh.closed for fh in hang.stdouts)
-        assert all(err.closed for err in hang.stderrs)
+        assert all(p.stderr.closed for p in hang.procs)
         assert not (out / "fimo.tsv").exists()
     finally:
         for p in hang.procs:
@@ -1355,6 +1356,12 @@ def test_a_real_fd_limit_mid_launch_leaves_no_fimo_running(tmp_path):
     (tmp_path / "in.fa").write_text("".join(f">s{i}\nACGT\n" for i in range(100)))
     (tmp_path / "db.meme").write_text("MEME version 4\n")
     env = {**os.environ, "PYTHONPATH": str(Path(fimo_module.__file__).parents[1])}
+    # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, it makes
+    # every trampoline in this child look up a mutmut config the child cannot
+    # find, so the scan raised FileNotFoundError (errno None) before any launch.
+    # Hits recorded in a child never reach mutmut anyway: run the original code.
+    if env.get("MUTANT_UNDER_TEST") == "stats":
+        env["MUTANT_UNDER_TEST"] = ""
     proc = _REAL_RUN(
         [sys.executable, "-c", _EMFILE_PROBE, str(tmp_path)],
         capture_output=True,

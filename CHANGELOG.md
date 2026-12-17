@@ -39,9 +39,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   writes about 70 bytes of stderr per motif while it scans, so with more than about
   900 motifs every chunk after the first filled its 64 KiB pipe and stopped mid-scan
   until the chunks before it had finished. On 400 sequences x 3,000 motifs with
-  FIMO 5.5.9, 4 chunks took 73 s against 91 s for one process; they now take 24 s,
-  with the same rows. Stderr now goes to an unnamed temporary file per chunk, and a
-  failed chunk's message still ends with the last 400 characters of it.
+  FIMO 5.5.9, 4 chunks took 73 s against 91 s for one process. Every chunk's stderr
+  is now drained at once, each on its own thread; on a slower host the same scan
+  took 254 s in 4 chunks against 828 s for one process, with the same rows. A
+  failed chunk's message still ends with the last 400 characters of its stderr.
 - **`build_feature_matrix` fills every copy of a repeated gene or motif ID.** An ID
   listed twice in `gene_ids` (or `motif_ids`) kept its scores only in its last
   position; each earlier copy was all zeros, which reads as "no hit". The matrix is
@@ -54,6 +55,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   exactly as written. Fixed by reading FIMO's ID columns as text (the identifier entry
   below); regression tests cover each of pandas' 18 missing-value spellings, and a
   sequence named `NA` and a motif named `null` against real FIMO.
+- **`read_tomtom` keeps a row whose motif ID starts with `#`.** TOMTOM accepts
+  `MOTIF #1` and writes "#1" at the start of its rows, and the row was dropped as if it
+  were TOMTOM's `#` provenance trailer, so `match_count` did not count that motif (0
+  instead of 1 for a motif matching itself). `read_tomtom` now reads the lines that
+  hold a tab (TOMTOM's header and rows; its blank separator and trailer hold none).
+  Seen with bioconda TOMTOM 5.5.9. `read_sea`, `read_ame` and `build_feature_matrix`
+  are unchanged.
+- **`match_count` refuses a NaN `q_thresh` or `tomtom_thresh` with `ValueError`.** NaN
+  passed the `tomtom_thresh >= q_thresh` check (every comparison with it is false): a
+  NaN `q_thresh` returned 0 whatever TOMTOM found, and a NaN `tomtom_thresh` reached
+  TOMTOM as `-thresh nan`.
 - **`run_sea` refuses `extra` given as one string instead of dropping it.**
   `extra="--noseqs"` was appended as `list(extra)`, eight one-character arguments, and
   SEA 5.5.9 ignores stray positional arguments and exits 0, so the flags were lost and
@@ -77,6 +89,55 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   5.5.9. `read_sea` still reads the table as text in the locale's encoding, so it
   raises on such a table.
 
+- **`run_streme` raises `StremeError`, not `UnicodeDecodeError`, when STREME's output
+  is not UTF-8.** STREME names a bad sequence letter by its first byte alone, so a
+  primary or control FASTA with a non-ASCII character in a sequence (a stray `µ` or
+  curly quote) makes it print `unknown letter '\xc2'`, which is not UTF-8. The strict
+  decode inside `subprocess.run` raised `UnicodeDecodeError`, which dropped STREME's
+  message and skipped the cleanup, so the 0-byte `streme.txt` STREME leaves stayed in
+  `outdir` to be read as "no motifs found". STREME's output is now decoded as UTF-8
+  with undecodable bytes shown as `\xNN`; the run raises `StremeError` carrying the
+  message and leaves no `streme.txt`. Seen with bioconda STREME 5.5.9.
+- **`run_streme` refuses an `nmotifs` that is not a whole number instead of silently
+  running a significance-based search.** STREME reads `--nmotifs` as a C integer
+  prefix, so `nmotifs=True`, `0.5`, `nan` or `inf` reached it as text it reads as 0,
+  which means "no count, stop on `--thresh`": a count-based run came back as a
+  significance-based one (4 motifs instead of 1 on the test corpus), and `2.5` ran as
+  2. These now raise `ValueError` ("nmotifs must be a whole number, got ...") before
+  STREME starts. A whole number of any numeric type (`1.0`, `numpy.int64(3)`) is sent
+  as the decimal integer (`--nmotifs 1`, not `--nmotifs 1.0`); STREME's result for it
+  is unchanged. Seen with bioconda STREME 5.5.9.
+- **`run_streme` no longer creates `outdir` when STREME cannot be found.** The binary
+  was looked up after the output directory (and its parents) had been made, so a
+  `MemeToolNotFound` left a new, empty directory behind, against the docstring's
+  promise that a run refused before launch leaves `outdir` as it was. The exception and
+  its message are unchanged.
+
+- **`find_tool` returns an absolute path, so the binary it checked is the one that
+  runs.** A relative `meme_bin=`, `MEME_BIN` or `PATH` entry came back relative, and
+  `meme_bin="."` (or `MEME_BIN=.`) came back as the bare name `streme`, which every
+  wrapper passed to `subprocess.run` and exec looked up on `PATH`: the `./streme` that
+  was verified was not the binary that ran, or nothing ran. The path is now made
+  absolute against the working directory at lookup time (`..` and symlinks are kept as
+  given, not resolved). Behaviour change: `find_tool`, `verify_tools` and
+  `require_tools` return absolute paths where they returned relative ones; error
+  messages are unchanged.
+- **`meme_bin=` accepts any `os.PathLike` and bytes paths.** It was read with `str()`,
+  which for an `os.PathLike` other than `pathlib.Path` is its repr and for bytes is
+  `"b'...'"`; that directory never exists, so the lookup fell back to `PATH` and
+  returned a different `streme` from the one the caller pointed at.
+- **`verify_tools` no longer raises `OSError`.** A name longer than the filesystem's
+  limit (`ENAMETOOLONG`) or a `meme_bin` the user cannot traverse (`EACCES`) made the
+  directory probe raise out of `verify_tools`, `find_tool` and `require_tools`, so one
+  bad name failed the whole batch. Such a path now counts as not executable there:
+  `PATH` is tried next, `verify_tools` reports that name alone as `None`, and
+  `find_tool` / `require_tools` raise `MemeToolNotFound` naming it. Behaviour change:
+  an unreadable `meme_bin` no longer stops the lookup with `PermissionError`; a tool on
+  `PATH` is used instead, as for a `meme_bin` without the tool.
+- **`verify_tools("streme")` / `require_tools("streme")` look up one tool.** A bare
+  string was iterated as its characters, so `require_tools("streme")` raised
+  "missing MEME-suite tools: ['s', 't', 'r', 'e', 'm']" with `streme` installed.
+
 - **Motif IDs, sequence names and motif-file paths are read back as MEME printed
   them.** `read_tomtom`, `read_sea`, `read_ame` and `build_feature_matrix` read MEME's
   unquoted tables with pandas' CSV defaults, which treat some legal names as syntax.
@@ -91,7 +152,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   `Query_ID`/`Target_ID` are now always strings (`"1"`, not `1`); `build_feature_matrix`
   matches `str(id)` against FIMO's names, so numeric IDs still find all-numeric names
   and `"0012"` no longer equals `12`. A row whose first field begins with `#` is still
-  read as provenance and dropped.
+  read as provenance and dropped (except by `read_tomtom`; see above).
 - **`run_ame` no longer leaves an `ame.tsv` behind when AME exits 0 without a
   table.** In text mode `run_ame` wrote AME's stdout to `<outdir>/ame.tsv` before
   checking that it was a table, so after raising `AmeError` ("exited 0 but produced no
@@ -99,6 +160,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   (bioconda MEME 5.5.9), or a table behind a blank line, which `read_ame` reads as a
   result. Stdout is now written only when it is a table, as `run_sea` has done since
   the same fix. The exception and its message are unchanged.
+- **`run_ame` accepts a relative sequence or motif path that starts with `-`.** AME
+  reads its inputs positionally and has no `--` separator. A sequence file named
+  `-p.fa` (or `./-p.fa`, which `Path` shortens to `-p.fa`) was parsed as options:
+  AME 5.5.9 printed its usage and exited 1, and the wrapper raised `AmeError` for a
+  file that exists. Such paths are now passed as `./-p.fa`. Other paths reach AME
+  unchanged.
+- **`run_ame` no longer raises `UnicodeDecodeError` when AME prints bytes that are not
+  UTF-8.** AME copies motif IDs into its table byte for byte, and prints motif file
+  names on stderr. So a Latin-1 motif file, or a file name that is not UTF-8, made
+  `run_ame` raise `UnicodeDecodeError` even when AME succeeded, or in place of
+  `AmeError` when it failed. AME's table is now copied to `ame.tsv` as bytes, without
+  decoding, so text mode and `--oc` write the same bytes. Stderr is decoded as UTF-8
+  with replacement characters, for the `AmeError` message only. A UTF-8 table is
+  unchanged, except that `\r` is no longer translated to `\n` (AME 5.5.9 on Linux
+  prints none). `read_ame` still reads `ame.tsv` as text in the locale's encoding, so
+  under a UTF-8 locale it raises `UnicodeDecodeError` on such a table; the file itself
+  is intact.
+- **`verify_meme_db` no longer raises when the file disappears while it is checked.**
+  It asked `is_file()` and then read the path, so a file removed, or replaced by a
+  directory, in between (a concurrent cleanup or re-download) raised
+  `FileNotFoundError`, `IsADirectoryError` or `NotADirectoryError` from a function
+  documented not to raise. That case now returns the same `exists=False` record as a
+  path that was never there. Any other read error, such as `PermissionError`, still
+  propagates.
+- **`verify_meme_db` reads its header and `MOTIF` lines one line at a time.** Both
+  patterns joined the keyword to its value with `\s+`, which also matches a line
+  break. A bare `MEME version` line therefore reported the next line's first word as
+  the version (`meme_version='ALPHABET='`, so `ok` and `require()` passed a file with
+  no version), and a bare `MOTIF` line, which has no identifier, was counted as a
+  motif, so `n_motifs` and `require(expect_min=...)` overcounted. CRLF files behaved
+  the same way. The separator is now whitespace other than a line break: spaces and
+  tabs work as before, and well-formed databases give the same record.
 - **A TOMTOM run that raises no longer leaves an earlier run's `tomtom.tsv` in its
   output directory.** TOMTOM leaves `-oc` untouched when it fails, so after a good run
   into `outdir`, a failed rerun into the same directory (a permutation test reuses one)

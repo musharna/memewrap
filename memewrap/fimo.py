@@ -40,8 +40,9 @@ leading header line in every chunk regardless of index.
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
-import tempfile
+import threading
 import warnings
 from pathlib import Path
 from typing import IO
@@ -232,13 +233,21 @@ def run_fimo(
     return out_tsv
 
 
-def _stop(procs: list[tuple[subprocess.Popen, IO[str], IO[str], Path]]) -> None:
+def _stop(
+    procs: list[tuple[subprocess.Popen, IO[str], Path]],
+    drains: list[threading.Thread],
+) -> None:
     """Kill, reap and close every chunk launched so far."""
-    for p, fh, err, _ in procs:
+    for p, _, _ in procs:
         p.kill()  # a no-op for a child already reaped
+    for t in drains:
+        t.join()  # its communicate() returns once the killed child's pipe closes
+    for p, fh, _ in procs:
         p.wait()
+        err = getattr(p, "stderr", None)
+        if err is not None:
+            err.close()  # left open when no drain ran (a launch raised)
         fh.close()
-        err.close()
 
 
 def _dir_entry(p: Path) -> Path:
@@ -315,7 +324,8 @@ def run_fimo_parallel(
     chunks = split_fasta(fasta, outdir, n_chunks)
 
     fimo_exe = str(find_tool("fimo", meme_bin))
-    procs: list[tuple[subprocess.Popen, IO[str], IO[str], Path]] = []
+    procs: list[tuple[subprocess.Popen, IO[str], Path]] = []
+    drains: list[threading.Thread] = []
     try:
         for i, ch in enumerate(chunks):
             o = outdir / f"fimo_{i}.txt"
@@ -323,45 +333,65 @@ def run_fimo_parallel(
             # launched concurrently and each child writes to its own stdout for
             # as long as it runs, so the file must stay open past the end of
             # this iteration. It is closed in the collection loop below, after
-            # wait() -- or in the handler, if anything raises first.
+            # the child is reaped -- or in the handler, if anything raises first.
             fh = open(o, "w")  # noqa: SIM115
-            # Not a pipe: FIMO writes ~70 bytes of stderr per motif as it scans,
-            # and a pipe is drained only when the loop below reaches its chunk,
-            # so past ~900 motifs a chunk blocks mid-scan until every chunk
-            # before it has finished. An unnamed file never fills.
-            err = tempfile.TemporaryFile("w+")  # noqa: SIM115
             try:
                 p = subprocess.Popen(
                     [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
                     stdout=fh,
-                    stderr=err,
+                    stderr=subprocess.PIPE,
+                    text=True,
                 )
             except BaseException:
                 fh.close()
-                err.close()
                 raise
-            procs.append((p, fh, err, o))
+            procs.append((p, fh, o))
+
+        # Every chunk's stderr pipe is drained at once, one thread per chunk.
+        # FIMO writes ~70 bytes of stderr per motif AS IT SCANS, so drained one
+        # chunk at a time, a pipe fills past ~900 motifs and its chunk blocks
+        # mid-scan until every chunk before it has finished. An exception a
+        # drain caught (Ctrl-C included) is re-raised here, in the caller.
+        errs: list[str | None] = [None] * len(procs)
+        done: queue.SimpleQueue = queue.SimpleQueue()
+
+        def drain(k: int, p: subprocess.Popen) -> None:
+            try:
+                done.put((k, p.communicate()[1]))
+            except BaseException as e:  # handed to the caller below
+                done.put((k, e))
+
+        drains = [
+            threading.Thread(target=drain, args=(k, p), daemon=True)
+            for k, (p, _, _) in enumerate(procs)
+        ]
+        for t in drains:
+            t.start()
+        for _ in drains:
+            # As they finish, so the first exception is raised at once rather
+            # than after every other chunk has run to the end.
+            k, got = done.get()
+            if isinstance(got, BaseException):
+                raise got
+            errs[k] = got
 
         failures = []
         outs: list[Path] = []
-        for p, fh, err, o in procs:
-            p.wait()
+        for (p, fh, o), err in zip(procs, errs, strict=True):
             fh.close()
             if p.returncode != 0:
                 # Collect every failure before raising. The source raised on the
                 # first, leaving the remaining children running and unwaited.
-                err.seek(0)
                 failures.append(
-                    f"{o.name} (rc={p.returncode}): {err.read().strip()[-400:]}"
+                    f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
                 )
             else:
                 outs.append(o)
-            err.close()
     except BaseException:
         # A launch that raised (EMFILE once n_chunks meets the open-file limit)
         # or an interrupted wait: every chunk already started would otherwise
         # keep scanning, unwaited, into a file nothing reads.
-        _stop(procs)
+        _stop(procs, drains)
         raise
     if failures:
         raise FimoError("FIMO chunk(s) failed:\n  " + "\n  ".join(failures))
