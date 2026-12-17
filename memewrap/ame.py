@@ -110,7 +110,13 @@ def run_ame(
             and ame.html).
         extra: additional raw flags appended verbatim.
 
+    The table is AME's bytes, copied, not decoded: a motif ID that is not UTF-8
+    reaches `ame.tsv` as AME wrote it. A call that raises AmeError never
+    leaves an earlier run's `ame.tsv`; under `--oc` it may leave the one AME
+    itself wrote before failing (0 bytes from bioconda AME 5.5.9).
+
     Raises:
+        ValueError: `motifs` is an empty list.
         FileNotFoundError: an input file is missing; the message says which.
         MemeToolNotFound: no `ame` executable.
         AmeError: AME exited non-zero, or produced no table.
@@ -143,28 +149,48 @@ def run_ame(
         cmd += ["--seed", str(seed)]
     if extra:
         cmd += list(extra)
-    cmd += [str(sequences), *[str(m) for m in motif_files]]
+    cmd += [_positional(sequences), *[_positional(m) for m in motif_files]]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # Bytes, not text=True: the table is copied, never read here, and AME
+    # echoes motif IDs and file names byte for byte, which need not be UTF-8.
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    stderr = proc.stderr.decode("utf-8", errors="replace").strip()[-2000:]
     if proc.returncode != 0:
         raise AmeError(
             f"ame exited {proc.returncode}\n"
             f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
+            f"  stderr: {stderr}"
         )
-    if text and proc.stdout.startswith("rank\t"):
-        # As in run_sea: written only after a zero exit AND only when it is a
-        # table. Stdout that is not one (`--version` prints "5.5.9") raises
-        # below and must not be left as ame.tsv, where a header behind a blank
-        # line would still parse as a result.
-        tsv.write_text(proc.stdout)
-    if not tsv.is_file() or not tsv.read_text().startswith("rank\t"):
+    if text and proc.stdout.startswith(_HEADER):
+        # Written only after a zero exit AND only when it is a table. Stdout
+        # that is not one (`--version` prints "5.5.9") raises below and must
+        # not be left as ame.tsv, where a header behind a blank line would
+        # still parse as a result.
+        tsv.write_bytes(proc.stdout)
+    if not _is_table(tsv):
         raise AmeError(
             f"ame exited 0 but produced no results table at {tsv}\n"
             f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
+            f"  stderr: {stderr}"
         )
     return tsv
+
+
+_HEADER = b"rank\t"
+
+
+def _is_table(tsv: Path) -> bool:
+    if not tsv.is_file():
+        return False
+    with tsv.open("rb") as fh:
+        return fh.read(len(_HEADER)) == _HEADER
+
+
+def _positional(path: Path) -> str:
+    """`path` as AME's positional argument. AME has no `--`, so a relative path
+    starting with "-" would be parsed as options; `./` makes it a file name."""
+    s = str(path)
+    return f"./{s}" if s.startswith("-") else s
 
 
 def read_ame(tsv: str | os.PathLike) -> pd.DataFrame:

@@ -34,12 +34,12 @@ import builtins
 import io
 import os
 import signal
-import subprocess
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from conftest import completed
 
 import memewrap.fimo as fimo_mod
 from memewrap.ame import AmeError, run_ame
@@ -179,7 +179,7 @@ class FakeRun:
         if self.ending == "interrupt":
             raise KeyboardInterrupt
         rc = 0 if ok else -9
-        return subprocess.CompletedProcess(cmd, rc, stdout, "")
+        return completed(cmd, rc, stdout, "", kw)
 
 
 # One row per wrapper variant: how to call it, where its table lands, what a

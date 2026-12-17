@@ -385,12 +385,7 @@ def test_tomtom_never_puts_a_dash_leading_path_where_tomtom_reads_options(
     assert [a for a in positional if a.startswith("-")] == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame passes a sequence/motif path starting with '-' bare; AME "
-    "parses it as an option and exits 1 with its usage text",
-)
+# Was xfail(strict=True) until #36 fixed the bug; now a regression guard.
 def test_ame_never_puts_a_dash_leading_path_where_ame_reads_options(
     tmp_path, monkeypatch, fake
 ):
@@ -434,12 +429,7 @@ def test_streme_and_sea_take_dash_leading_paths_as_option_values(
 # so one latin-1 byte turns a finished run into a UnicodeDecodeError.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_streme decodes stderr strictly; a STREME warning quoting a "
-    "latin-1 FASTA header makes a successful run raise UnicodeDecodeError",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_streme_returns_its_motifs_when_a_warning_quotes_a_latin1_header(
     tmp_path, fake, utf8_locale
 ):
@@ -454,13 +444,7 @@ def test_streme_returns_its_motifs_when_a_warning_quotes_a_latin1_header(
     assert (out / "streme.txt").read_text() == STREME_TXT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_streme: a failed STREME whose stderr quotes a latin-1 header "
-    "raises UnicodeDecodeError, not StremeError, and skips the cleanup, leaving "
-    "STREME's 0-byte streme.txt (reads as 'no motifs')",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_a_failed_streme_with_latin1_stderr_is_a_StremeError_and_leaves_no_table(
     tmp_path, fake, utf8_locale
 ):
@@ -631,12 +615,7 @@ def test_run_fimo_text_does_not_write_through_a_symlink_at_its_part_file(
     assert out.read_text() == FIMO_HEADER + FIMO_ROW
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="find_tool promises an absolute path but returns a relative one for "
-    "a relative MEME_BIN or meme_bin=, which names a different file after a chdir",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_find_tool_returns_an_absolute_path_for_a_relative_meme_bin(
     tmp_path, monkeypatch
 ):

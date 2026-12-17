@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import completed
 
 import memewrap
 from memewrap import (
@@ -249,11 +250,11 @@ class FakeMeme:
         argv, (out, err, rc) = self._answer(cmd)
         sink = kwargs.get("stdout")
         if kwargs.get("capture_output"):
-            return subprocess.CompletedProcess(argv, rc, out, err)
+            return completed(argv, rc, out, err, kwargs)
         if hasattr(sink, "write"):
             sink.write(out)
         err_back = err if kwargs.get("stderr") == subprocess.PIPE else None
-        return subprocess.CompletedProcess(argv, rc, None, err_back)
+        return completed(argv, rc, None, err_back, kwargs)
 
     def popen(self, cmd, **kwargs):
         _, (out, err, rc) = self._answer(cmd)
@@ -806,12 +807,7 @@ def test_run_ame_leaves_no_ame_tsv_when_it_raises_as_run_sea_does(tmp_path, meme
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_streme creates outdir before find_tool, so a run refused for a "
-    "missing streme (meme_bin= argument) does not leave outdir as it was",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_run_streme_refused_before_launch_leaves_outdir_as_it_was(tmp_path, meme):
     """run_streme docstring: "Arguments refused before launch leave `outdir` as
     it was." README: a missing suite "fails at setup"."""

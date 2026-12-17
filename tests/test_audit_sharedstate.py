@@ -25,12 +25,12 @@ from __future__ import annotations
 import copy
 import inspect
 import os
-import subprocess
 from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
 import pytest
+from conftest import completed
 
 import memewrap._table as _table
 import memewrap.ame as ame
@@ -87,7 +87,7 @@ class FakeRun:
     def __call__(self, cmd, **kwargs):
         self.argvs.append(list(cmd))
         rc, out, err = self.respond(list(cmd))
-        return subprocess.CompletedProcess(cmd, rc, out, err)
+        return completed(cmd, rc, out, err, kwargs)
 
 
 def _fasta(path: Path, names: list[str]) -> Path:
@@ -368,6 +368,7 @@ def fake_streme(tmp_path, monkeypatch):
     return fake
 
 
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 @pytest.mark.parametrize(
     "how",
     [
@@ -375,11 +376,6 @@ def fake_streme(tmp_path, monkeypatch):
         pytest.param({"meme_bin": ""}, id="meme_bin-empty"),
         pytest.param({"env": "."}, id="MEME_BIN-dot"),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason="find_tool returns Path('streme') for a tool in the working directory; "
-    "with no '/' the argv[0] is looked up on PATH, not where it was verified",
 )
 def test_a_tool_found_in_the_working_directory_is_the_one_that_runs(
     tmp_path, monkeypatch, fake_streme, how
@@ -410,11 +406,7 @@ def test_a_tool_found_in_the_working_directory_is_the_one_that_runs(
     assert find_tool("streme", **kwargs) == exe
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="find_tool/require_tools return relative paths for a relative "
-    "MEME_BIN, which stop pointing at the tools after os.chdir",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_require_tools_paths_survive_a_change_of_working_directory(
     tmp_path, monkeypatch
 ):

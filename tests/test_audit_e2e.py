@@ -851,11 +851,7 @@ def test_match_count_keeps_each_targets_detail_when_targets_share_a_directory(
     assert list(read_tomtom(Path(first) / "tomtom.tsv")["Target_ID"]) == ["null_1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="meme_bin='.' verifies ./streme but launches the bare name 'streme', which exec resolves on PATH",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_meme_bin_dot_launches_the_binary_it_verified(meme, inputs, monkeypatch):
     """tools.py:84-86. Path('.') / 'streme' is Path('streme'); find_tool checks
     the file in the working directory and returns the relative Path, and
@@ -876,11 +872,7 @@ def test_meme_bin_dot_launches_the_binary_it_verified(meme, inputs, monkeypatch)
     assert Path(argv0).resolve() == (cwd / "streme").resolve()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_streme decodes STREME's stderr as strict UTF-8, so a bad-letter error naming a non-ASCII byte escapes as UnicodeDecodeError, not StremeError",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_a_streme_error_naming_a_non_ascii_byte_is_a_streme_error(meme, inputs):
     """streme.py:152 (`text=True`). STREME 5.5.9 names a bad sequence letter by
     its first byte alone, so a FASTA holding `µ` gets `unknown letter '\\xc2'`
@@ -936,11 +928,7 @@ def test_a_sea_table_with_a_latin1_motif_name_is_returned_not_a_crash(meme, inpu
     assert tsv.read_bytes() == latin1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_streme creates outdir before looking STREME up, so a missing binary leaves a new empty directory tree",
-)
+# Was xfail(strict=True) until #37 fixed the bug; now a regression guard.
 def test_a_missing_streme_leaves_outdir_as_it_was(meme, inputs):
     """streme.py:118 runs before streme.py:121. The docstring: "Arguments
     refused before launch leave `outdir` as it was." MemeToolNotFound is such
@@ -1026,11 +1014,7 @@ def test_a_motif_id_starting_with_hash_survives_the_default_scan(meme, inputs):
     assert build_feature_matrix(oc, ["s1"], ["#1"]).tolist() == [[16.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="read_tomtom drops every line starting with '#', so match_count returns 0 for a query motif whose ID starts with '#'",
-)
+# Was xfail(strict=True) until #31 fixed the bug; now a regression guard.
 def test_match_count_counts_a_query_motif_whose_id_starts_with_hash(meme, inputs):
     """_table.py:72, reached through match_count. TOMTOM's trailer follows a
     blank line, but every `#`-led line is dropped, and a row for query `#1`
@@ -1045,11 +1029,7 @@ def test_match_count_counts_a_query_motif_whose_id_starts_with_hash(meme, inputs
         assert match_count(q, inputs.db, meme_bin=meme.bindir) == 1, qid
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="match_count accepts q_thresh=nan (every comparison with NaN is False) and returns 0 matches instead of raising",
-)
+# Was xfail(strict=True) until #31 fixed the bug; now a regression guard.
 def test_match_count_refuses_a_nan_threshold(meme, inputs):
     """tomtom.py:180. `tomtom_thresh < nan` is False, so the guard passes, TOMTOM
     runs, and `q-value < nan` keeps no row: the count is 0 for a self-match at

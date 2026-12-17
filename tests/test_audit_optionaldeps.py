@@ -22,10 +22,10 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from conftest import completed
 
 from memewrap import (
     MemeToolNotFound,
@@ -111,7 +111,7 @@ class FakeMeme:
             stdout = SEA_TSV
         elif tool == "ame":
             stdout = AME_TSV
-        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+        return completed(argv, 0, stdout, "", kwargs)
 
     def popen(self, cmd, **kwargs):
         argv = [str(a) for a in cmd]
@@ -464,12 +464,7 @@ def test_an_empty_MEME_BIN_is_unset_not_the_current_directory(
     assert find_tool("streme") == tmp_path / "streme"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="find_tool returns a relative path for a relative meme_bin/MEME_BIN "
-    "(documented 'Absolute path'); for '.' it is the bare name, which "
-    "subprocess resolves on PATH, not in the directory verify_tools searched",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 @pytest.mark.parametrize("relative", [".", "bin"])
 def test_a_relative_meme_bin_resolves_to_an_absolute_path(
     relative, tmp_path, no_meme_anywhere, monkeypatch
@@ -485,12 +480,7 @@ def test_a_relative_meme_bin_resolves_to_an_absolute_path(
     assert find_tool("streme", meme_bin=relative) == exe
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="MEME_BIN='.' makes run_streme launch the bare name 'streme', which "
-    "subprocess looks up on PATH: verify_tools reports ./streme found and the "
-    "run raises FileNotFoundError or runs a different streme",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_MEME_BIN_dot_launches_the_streme_it_found(
     tmp_path, meme, no_meme_anywhere, monkeypatch
 ):
@@ -511,17 +501,13 @@ def test_MEME_BIN_dot_launches_the_streme_it_found(
 
 
 # A stat() of MEME_BIN/<tool> that fails with anything but ENOENT/ENOTDIR/
-# EBADF/ELOOP escapes pathlib's is_file() on Python <= 3.13, and find_tool does
-# not catch it. 3.14's is_file() is os.path.isfile(), which returns False.
-_STAT_ESCAPES = sys.version_info < (3, 14)
-_STAT_REASON = (
-    "find_tool lets an OSError from stat()ing MEME_BIN/<tool> escape "
-    "(EACCES on an unsearchable MEME_BIN, ENAMETOOLONG): verify_tools raises "
-    "despite 'Does not raise', and a tool on PATH is never reached"
-)
+# EBADF/ELOOP escaped pathlib's is_file() on Python <= 3.13, and find_tool did
+# not catch it: verify_tools raised despite "Does not raise", and a tool on PATH
+# was never reached. These two were strict xfails on Python < 3.14 until #35
+# made _is_executable use os.path.isfile, which returns False instead.
 
 
-@pytest.mark.xfail(_STAT_ESCAPES, strict=True, reason=_STAT_REASON)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_an_unstattable_meme_bin_is_reported_not_raised_any_uid(
     tmp_path, no_meme_anywhere
 ):
@@ -536,11 +522,11 @@ def test_an_unstattable_meme_bin_is_reported_not_raised_any_uid(
     assert require_tools(("streme",), too_long) == {"streme": on_path}
 
 
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 @pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0,
     reason="root bypasses directory search permission, so EACCES cannot occur",
 )
-@pytest.mark.xfail(_STAT_ESCAPES, strict=True, reason=_STAT_REASON)
 def test_an_unsearchable_MEME_BIN_falls_back_to_PATH(
     tmp_path, no_meme_anywhere, monkeypatch
 ):
