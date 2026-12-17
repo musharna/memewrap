@@ -411,11 +411,7 @@ def test_fimo_text_a_retry_after_an_interrupted_scan_leaves_only_the_retrys_tabl
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc workdir keeps an earlier run's fimo.tsv, so a rerun "
-    "that exits 0 without writing one returns the earlier run's hits",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_fimo_oc_a_rerun_that_writes_no_table_is_an_error_not_the_last_runs_hits(
     tmp_path, fake_run
 ):
@@ -575,11 +571,7 @@ def test_fimo_parallel_a_retry_after_a_failed_chunk_equals_a_clean_run(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel leaves already-launched FIMO children unwaited "
-    "and their stdout files open when a later Popen raises",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_fimo_parallel_a_failed_launch_reaps_the_chunks_already_running(
     tmp_path, fake_popen
 ):
