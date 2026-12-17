@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import completed
 
 import memewrap
 from memewrap import (
@@ -249,11 +250,11 @@ class FakeMeme:
         argv, (out, err, rc) = self._answer(cmd)
         sink = kwargs.get("stdout")
         if kwargs.get("capture_output"):
-            return subprocess.CompletedProcess(argv, rc, out, err)
+            return completed(argv, rc, out, err, kwargs)
         if hasattr(sink, "write"):
             sink.write(out)
         err_back = err if kwargs.get("stderr") == subprocess.PIPE else None
-        return subprocess.CompletedProcess(argv, rc, None, err_back)
+        return completed(argv, rc, None, err_back, kwargs)
 
     def popen(self, cmd, **kwargs):
         _, (out, err, rc) = self._answer(cmd)

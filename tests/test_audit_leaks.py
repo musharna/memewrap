@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from conftest import completed
 
 from memewrap.ame import AmeError, read_ame, run_ame
 from memewrap.fimo import (
@@ -192,13 +193,14 @@ class FakeRun:
             os.write(out.fileno(), self.stdout.encode())
         if self.raises is not None:
             raise self.raises
-        return subprocess.CompletedProcess(
+        return completed(
             argv,
             self.returncode,
             self.stdout if captured or out is subprocess.PIPE else None,
             self.stderr
             if captured or kwargs.get("stderr") is subprocess.PIPE
             else None,
+            kwargs,
         )
 
 

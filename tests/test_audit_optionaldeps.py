@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import completed
 
 from memewrap import (
     MemeToolNotFound,
@@ -111,7 +112,7 @@ class FakeMeme:
             stdout = SEA_TSV
         elif tool == "ame":
             stdout = AME_TSV
-        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+        return completed(argv, 0, stdout, "", kwargs)
 
     def popen(self, cmd, **kwargs):
         argv = [str(a) for a in cmd]

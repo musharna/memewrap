@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import completed
 
 import memewrap
 from memewrap import (
@@ -131,7 +132,7 @@ class FakeRun:
         if hasattr(sink, "write"):
             sink.write(out)
             out = None
-        return subprocess.CompletedProcess(cmd, rc, out, err)
+        return completed(cmd, rc, out, err, kwargs)
 
 
 @pytest.fixture

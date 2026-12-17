@@ -25,12 +25,12 @@ from __future__ import annotations
 import copy
 import inspect
 import os
-import subprocess
 from pathlib import Path
 from typing import ClassVar
 
 import numpy as np
 import pytest
+from conftest import completed
 
 import memewrap._table as _table
 import memewrap.ame as ame
@@ -87,7 +87,7 @@ class FakeRun:
     def __call__(self, cmd, **kwargs):
         self.argvs.append(list(cmd))
         rc, out, err = self.respond(list(cmd))
-        return subprocess.CompletedProcess(cmd, rc, out, err)
+        return completed(cmd, rc, out, err, kwargs)
 
 
 def _fasta(path: Path, names: list[str]) -> Path:

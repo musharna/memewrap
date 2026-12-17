@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import completed
 
 from memewrap import (
     AmeError,
@@ -157,10 +158,10 @@ class FakeRun:
         out = kw.get("stdout")
         if out is not None and hasattr(out, "write"):
             out.write(r.stdout)  # FIMO --text streams into the caller's handle
-            return subprocess.CompletedProcess(cmd, r.returncode, None, r.stderr)
+            return completed(cmd, r.returncode, None, r.stderr, kw)
         if kw.get("capture_output"):
-            return subprocess.CompletedProcess(cmd, r.returncode, r.stdout, r.stderr)
-        return subprocess.CompletedProcess(cmd, r.returncode, None, r.stderr)
+            return completed(cmd, r.returncode, r.stdout, r.stderr, kw)
+        return completed(cmd, r.returncode, None, r.stderr, kw)
 
 
 @pytest.fixture

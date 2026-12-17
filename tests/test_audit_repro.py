@@ -39,6 +39,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import completed
 
 import memewrap
 from memewrap import (
@@ -208,7 +209,7 @@ class FakeMeme:
                 stdout = AME_ROWS + _trailer("ame", self.stamp, argv)
         else:
             raise AssertionError(f"unexpected binary {argv[0]}")
-        return subprocess.CompletedProcess(argv, 0, stdout, "")
+        return completed(argv, 0, stdout, "", kwargs)
 
     def popen(self, cmd, **kwargs):
         argv = [str(a) for a in cmd]
