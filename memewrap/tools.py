@@ -57,7 +57,10 @@ class MemeToolNotFound(RuntimeError):
 def meme_bin_dir(meme_bin: str | os.PathLike | None = None) -> Path | None:
     """The directory to search first, or None to fall back to PATH."""
     if meme_bin is not None:
-        return Path(os.path.expanduser(str(meme_bin)))
+        # fsdecode, not str(): str() of an os.PathLike other than pathlib's is
+        # its repr, a directory that never exists, so the lookup fell through to
+        # PATH and returned a different binary than the one asked for.
+        return Path(os.path.expanduser(os.fsdecode(meme_bin)))
     env = os.environ.get("MEME_BIN")
     if env:
         return Path(os.path.expanduser(env))
@@ -65,10 +68,16 @@ def meme_bin_dir(meme_bin: str | os.PathLike | None = None) -> Path | None:
 
 
 def _is_executable(p: Path) -> bool:
-    # is_file() follows symlinks and excludes directories; os.access adds the bit.
+    # isfile() follows symlinks and excludes directories; os.access adds the bit.
     # Both are needed: a directory named `streme` passes os.access(X_OK) because
     # the execute bit on a directory means "traversable".
-    return p.is_file() and os.access(p, os.X_OK)
+    #
+    # os.path.isfile rather than Path.is_file: before Python 3.14 the latter
+    # re-raises every OSError but "no such file" (ENAMETOOLONG for a long name,
+    # EACCES for an untraversable meme_bin), which escaped verify_tools, the
+    # call that promises not to raise. A path that cannot be stat'ed cannot be
+    # executed either, which is the answer this predicate exists to give.
+    return os.path.isfile(p) and os.access(p, os.X_OK)
 
 
 def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
@@ -76,6 +85,11 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
 
     Raises MemeToolNotFound with the places searched -- a "not found" that does
     not say where it looked sends the reader to the wrong machine.
+
+    Absolute, so that it names the file that was checked whatever the working
+    directory is when it runs. A relative meme_bin, MEME_BIN or PATH entry
+    otherwise came back relative, and `meme_bin="."` as a bare `streme`, which
+    exec resolves through PATH: the binary verified was not the one that ran.
     """
     searched: list[str] = []
 
@@ -83,12 +97,12 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
     if d is not None:
         candidate = d / name
         if _is_executable(candidate):
-            return candidate
+            return candidate.absolute()
         searched.append(str(d))
 
     on_path = shutil.which(name)
     if on_path:
-        return Path(on_path)
+        return Path(on_path).absolute()
     searched.append("PATH")
 
     raise MemeToolNotFound(
@@ -99,14 +113,19 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
 
 
 def verify_tools(
-    names: tuple[str, ...] = DEFAULT_TOOLS,
+    names: tuple[str, ...] | str = DEFAULT_TOOLS,
     meme_bin: str | os.PathLike | None = None,
 ) -> dict[str, Path | None]:
     """Map each tool name to its resolved path, or None if unavailable.
 
     Does not raise -- this is the "tell me what I have" call. Use
     `require_tools` when a missing tool should stop the run.
+
+    A single name may be passed as a bare string; it is one tool, not one
+    lookup per character.
     """
+    if isinstance(names, str):
+        names = (names,)
     out: dict[str, Path | None] = {}
     for n in names:
         try:
@@ -117,7 +136,7 @@ def verify_tools(
 
 
 def require_tools(
-    names: tuple[str, ...] = DEFAULT_TOOLS,
+    names: tuple[str, ...] | str = DEFAULT_TOOLS,
     meme_bin: str | os.PathLike | None = None,
 ) -> dict[str, Path]:
     """Like `verify_tools` but raises if any are missing, naming ALL of them.
