@@ -87,7 +87,25 @@ class FakeRun:
         rc, out, err = self.answers.pop(0) if self.answers else (0, "", "")
         if self.effect is not None:
             self.effect(argv, len(self.argvs) - 1)
-        return subprocess.CompletedProcess(argv, rc, out, err)
+        return subprocess.CompletedProcess(
+            argv, rc, _as_run_returns(out, kwargs), _as_run_returns(err, kwargs)
+        )
+
+
+def _as_run_returns(s: str, kwargs: dict):
+    """`s` as `subprocess.run(**kwargs)` hands captured output back: bytes
+    unless the call asked for text (`text=`, `universal_newlines=`,
+    `encoding=` or `errors=`), then decoded as asked. A fake that always
+    answered `str` would hide a wrapper that reads bytes, or the reverse."""
+    raw = s.encode("utf-8")
+    wants_text = any(
+        kwargs.get(k) for k in ("text", "universal_newlines", "encoding", "errors")
+    )
+    if not wants_text:
+        return raw
+    return raw.decode(
+        kwargs.get("encoding") or "utf-8", kwargs.get("errors") or "strict"
+    )
 
 
 def _patch_run(monkeypatch, module: str, fake: FakeRun) -> FakeRun:
@@ -132,11 +150,6 @@ def test_verify_tools_with_a_tuple_resolves_each_name(bindir):
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="verify_tools('fimo') iterates the string: returns {'f': None, 'i': None, "
-    "'m': None, 'o': None} instead of resolving fimo or refusing the type",
-)
 def test_verify_tools_with_a_bare_string_does_not_split_it_into_letters(bindir):
     assert verify_tools(("fimo",), meme_bin=bindir) == {"fimo": bindir / "fimo"}
     err = _raised(lambda: verify_tools("fimo", meme_bin=bindir))
@@ -146,11 +159,6 @@ def test_verify_tools_with_a_bare_string_does_not_split_it_into_letters(bindir):
         assert isinstance(err, (TypeError, ValueError))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="require_tools('fimo') with fimo INSTALLED raises MemeToolNotFound "
-    "\"missing MEME-suite tools: ['f', 'i', 'm', 'o']\"",
-)
 def test_require_tools_with_a_bare_string_does_not_report_its_letters_missing(bindir):
     assert require_tools(("fimo",), meme_bin=bindir) == {"fimo": bindir / "fimo"}
     err = _raised(lambda: require_tools("fimo", meme_bin=bindir))
@@ -215,15 +223,7 @@ _STDOUT = {"streme": "", "sea": _SEA_TABLE, "ame": _AME_TABLE}
                 "13 one-character argv entries reach STREME",
             ),
         ),
-        pytest.param(
-            _sea_call,
-            id="sea",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="run_sea(extra='--verbosity=1') appends list(extra): "
-                "13 one-character argv entries reach SEA",
-            ),
-        ),
+        pytest.param(_sea_call, id="sea"),
         pytest.param(
             _ame_call,
             id="ame",
@@ -317,11 +317,6 @@ def test_a_streme_rerun_that_fails_raises_and_removes_only_streme_txt(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea(thresh=nan) passes both range checks (nan <= 0 and nan > 1 are "
-    "False) and sends '--thresh nan' to SEA instead of raising ValueError",
-)
 @pytest.mark.parametrize("threshold_on", ["evalue", "qvalue", "pvalue"])
 def test_a_nan_sea_threshold_is_refused_before_launch(
     tmp_path, bindir, monkeypatch, threshold_on
@@ -445,12 +440,6 @@ def test_ame_shuffle_must_be_the_string_not_a_path_to_it(tmp_path, bindir, monke
     assert len(fake.argvs) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame(text=True) writes AME's stdout to ame.tsv BEFORE checking it is "
-    "a table; a zero exit without one raises AmeError but leaves that ame.tsv, "
-    "which read_ame parses as an empty result",
-)
 def test_a_zero_exit_ame_rerun_without_a_table_leaves_no_ame_tsv(
     tmp_path, bindir, monkeypatch
 ):
@@ -542,12 +531,6 @@ def test_match_count_against_two_targets_in_one_dir_does_not_overwrite(
     assert (oc1 / "tomtom.tsv").read_text() == TT_HEADER + rows["null_1.meme"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count(q_thresh=nan) passes the tomtom_thresh < q_thresh check "
-    "(a comparison with nan is False), runs TOMTOM, and returns 0 because no "
-    "q-value is < nan",
-)
 def test_match_count_refuses_a_nan_q_threshold(tmp_path, bindir, monkeypatch):
     q = _write(tmp_path / "q" / "query.meme", MEME_DB)
     t = _write(tmp_path / "run_a" / "streme.txt", MEME_DB)
@@ -785,12 +768,6 @@ def test_build_feature_matrix_places_scores_by_the_callers_ids(tmp_path):
     assert X.tolist() == [[12.0], [16.0], [0.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix lets pandas infer sequence_name's dtype: names "
-    "'100287102' and '007' are read as int64 100287102 and 7, match no str id, "
-    "and the matrix comes back all zeros",
-)
 def test_numeric_looking_sequence_names_are_matched_as_the_strings_fimo_wrote(tmp_path):
     t = _write(
         tmp_path / "f.tsv",
