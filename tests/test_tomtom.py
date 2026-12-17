@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -712,3 +713,300 @@ def test_the_replayed_tables_are_what_real_tomtom_writes(
     assert rows(run(motif_db, motif_db, "self")) == REAL_TT_SELF_ROWS
     assert rows(run(motif_db, other, "unrelated")) == REAL_TT_UNRELATED_ROWS
     assert rows(run(motif_db, motif_db, "none", thresh=1e-9)) == TT_HEADER
+
+
+# --------------------------------------------------------------------------
+# Motif IDs pandas would misread -- TOMTOM writes them verbatim
+# --------------------------------------------------------------------------
+#
+# A motif ID is any non-blank token its motif file gives it. TOMTOM 5.5.9
+# (bioconda) writes it to tomtom.tsv as given: each table below is what it wrote
+# for the command in its trailer, comparing a file of motifs with itself. The
+# IDs are ones pandas does not read back as written: `#` started a comment
+# mid-row (`comment='#'`), "NA" is in pandas' default NA strings, and IDs that
+# all parse as numbers become floats, where "1.1" and "1.10" are one value.
+
+
+def _hash_rows(qid):
+    return (
+        TT_HEADER
+        + f"{qid}\t{qid}\t0\t3.05173e-05\t3.05173e-05\t6.10347e-05\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+    )
+
+
+REAL_TT_HASH_TSV = _hash_rows("M#1") + _tt_trailer(
+    "-oc o_hash -no-ssc -thresh 1.0 -dist ed -min-overlap 4 hash.meme hash.meme"
+)
+# An ID may START with "#": TOMTOM 5.5.9 reads `MOTIF #1 alt` and writes "#1".
+REAL_TT_LEADING_HASH_TSV = _hash_rows("#1") + _tt_trailer(
+    "-oc o_lead -no-ssc -thresh 1.0 -dist ed -min-overlap 4 lead.meme lead.meme"
+)
+REAL_TT_NA_TSV = (
+    TT_HEADER
+    + "NA\tNA\t0\t3.92898e-05\t3.92898e-05\t7.85796e-05\t8\tGATTACAG\tGATTACAG\t+\n"
+    + _tt_trailer(
+        "-oc o_na -no-ssc -thresh 1.0 -dist ed -min-overlap 4 na.meme na.meme"
+    )
+)
+REAL_TT_NUMERIC_TSV = (
+    TT_HEADER
+    + "1.1\t1.1\t0\t3.05173e-05\t6.10347e-05\t0.000122069\t8\tAAAACCCC\tAAAACCCC\t+\n"
+    + "1.1\t1.10\t0\t0.53526\t1.07052\t1\t8\tAAAACCCC\tAATTCCGG\t-\n"
+    + "1.10\t1.10\t0\t3.05173e-05\t6.10347e-05\t0.000122069\t8\tCCGGAATT\tCCGGAATT\t+\n"
+    + "1.10\t1.1\t0\t0.53526\t1.07052\t0.71368\t8\tCCGGAATT\tGGGGTTTT\t-\n"
+    + _tt_trailer(
+        "-oc o_num -no-ssc -thresh 1.0 -dist ed -min-overlap 4 num.meme num.meme"
+    )
+)
+
+
+@pytest.mark.parametrize(
+    ("table", "qid", "q_value"),
+    [
+        (REAL_TT_SELF_TSV, "PLANTED1", 6.10347e-05),  # positive control
+        (REAL_TT_HASH_TSV, "M#1", 6.10347e-05),
+        (REAL_TT_LEADING_HASH_TSV, "#1", 6.10347e-05),
+        (REAL_TT_NA_TSV, "NA", 7.85796e-05),
+    ],
+    ids=["plain", "hash", "leading_hash", "NA"],
+)
+def test_read_tomtom_reads_a_motif_id_as_tomtom_wrote_it(tmp_path, table, qid, q_value):
+    """`M#1` read as "M" with every later column NaN, its q-value included; "NA"
+    read as NaN. Either way the row stopped being a match of that motif."""
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(table)
+    df = read_tomtom(p)
+    assert df["Query_ID"].tolist() == [qid]
+    assert df["Target_ID"].tolist() == [qid]
+    assert df["q-value"].tolist() == [q_value]
+    assert df["Orientation"].tolist() == ["+"]
+
+
+def test_read_tomtom_reads_numeric_ids_as_the_text_tomtom_wrote(tmp_path):
+    """Inferred as numbers, distinct IDs "1.1" and "1.10" were one float.
+    They are text (main's memewrap._table); the numeric columns still read as
+    numbers."""
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(REAL_TT_NUMERIC_TSV)
+    df = read_tomtom(p)
+    assert df["Query_ID"].tolist() == ["1.1", "1.1", "1.10", "1.10"]
+    assert df["Target_ID"].tolist() == ["1.1", "1.10", "1.10", "1.1"]
+    assert df["q-value"].tolist() == [0.000122069, 1.0, 0.000122069, 0.71368]
+    assert df["Overlap"].dtype == "int64"
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        (REAL_TT_SELF_TSV, 1),  # positive control
+        (REAL_TT_HASH_TSV, 1),
+        (REAL_TT_LEADING_HASH_TSV, 1),
+        (REAL_TT_NA_TSV, 1),
+        (REAL_TT_NUMERIC_TSV, 2),
+    ],
+    ids=["plain", "hash", "leading_hash", "NA", "numeric"],
+)
+def test_match_count_counts_each_motif_tomtom_matched(
+    tmp_path, fake_tomtom, table, expected
+):
+    """Each motif matches itself at q < 1e-3. Unfixed, the count was 0 for
+    `M#1` (its q-value read as NaN), 0 for "#1" (its row read as a comment), 0
+    for "NA" (nunique drops NaN) and 1 for "1.1" and "1.10" (both read as the
+    float 1.1)."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    fake_tomtom.table = table
+    n = match_count(q, t, outdir=tmp_path / "out", meme_bin=fake_tomtom.exe.parent)
+    assert n == expected
+
+
+@pytest.mark.parametrize(
+    ("kw", "name"),
+    [
+        ({"q_thresh": float("nan")}, "q_thresh"),
+        ({"tomtom_thresh": float("nan")}, "tomtom_thresh"),
+        ({"q_thresh": float("nan"), "tomtom_thresh": float("nan")}, "q_thresh"),
+    ],
+    ids=["q_thresh", "tomtom_thresh", "both"],
+)
+def test_a_nan_threshold_is_refused_before_tomtom_runs(tmp_path, fake_tomtom, kw, name):
+    """NaN compares False with everything, so it passed the tomtom_thresh >=
+    q_thresh guard: a NaN q_thresh counted 0 whatever TOMTOM found, and a NaN
+    tomtom_thresh reached TOMTOM as `-thresh nan`."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    with pytest.raises(ValueError) as e:
+        match_count(q, t, outdir=out, meme_bin=bindir, **kw)
+    assert str(e.value) == f"{name} is NaN; a threshold must be a number"
+    assert fake_tomtom.argvs == []
+    assert not out.exists()
+
+    assert match_count(q, t, outdir=out, meme_bin=bindir) == 1
+
+
+# --------------------------------------------------------------------------
+# Invariants, table-driven (hypothesis is not a dev dependency)
+# --------------------------------------------------------------------------
+#
+# Tables in TOMTOM 5.5.9's shape -- its header, tab-separated rows, its blank
+# line and trailer -- generated from seeded draws over motif IDs pandas would
+# misread, checked against an oracle computed from the table's own text.
+
+ID_POOLS = {
+    "mixed": [
+        *("PLANTED1", "MA0001.1", "M#1", "#1", "#", "NA", "null", "None"),
+        *("nan", "N/A", "NULL", "-nan", "<NA>", "1.1", "1.10", "Mötif_é"),
+        "x" * 300,
+    ],
+    "numeric": ["1", "01", "1.1", "1.10", "1e3", "1000", "-1", "+1"],
+    "na_strings": ["NA", "N/A", "null", "NULL", "None", "nan", "NaN", "-NaN"],
+}
+# TOMTOM prints q-values with %g. Thresholds below sit on, between and around them.
+Q_TEXTS = ["0", "1e-06", "6.10347e-05", "0.05", "0.0999999", "0.1", "0.5", "1"]
+Q_THRESHES = [0.0, 1e-06, 6.2e-05, 0.05, 0.1, 0.5, 1.0]
+CASES = [(pool, seed) for pool in ID_POOLS for seed in range(3)]
+
+
+def _draw_rows(pool, seed):
+    """(query, target, q-value text) rows, query IDs grouped as TOMTOM sorts them."""
+    rng = random.Random(seed)
+    ids = ID_POOLS[pool]
+    rows = []
+    for qid in rng.sample(ids, k=rng.randint(2, min(len(ids), 8))):
+        for _ in range(rng.randint(1, 4)):
+            rows.append((qid, rng.choice(ids), rng.choice(Q_TEXTS)))
+    return rows
+
+
+def _table(rows):
+    body = "".join(
+        f"{q}\t{t}\t0\t1e-06\t1e-04\t{qv}\t8\tTGTCTCTC\tTGTCTCTC\t+\n"
+        for q, t, qv in rows
+    )
+    return TT_HEADER + body + _tt_trailer("-oc out -no-ssc -thresh 1.0 q.meme t.meme")
+
+
+def _oracle(rows, q_thresh):
+    return len({q for q, _, qv in rows if float(qv) < q_thresh})
+
+
+@pytest.mark.parametrize(("pool", "seed"), CASES, ids=[f"{p}-{s}" for p, s in CASES])
+def test_match_count_is_distinct_query_ids_below_q_thresh(
+    tmp_path, fake_tomtom, pool, seed
+):
+    """The count is the number of distinct query ID STRINGS with a row at
+    q < q_thresh; it never falls as q_thresh rises, never exceeds the distinct
+    query IDs, and ignores row order and repeated rows."""
+    q, t = _motif_files(tmp_path, "query.meme", "target.meme")
+    bindir, out = fake_tomtom.exe.parent, tmp_path / "out"
+    rows = _draw_rows(pool, seed)
+    fake_tomtom.table = _table(rows)
+
+    counts = [
+        match_count(q, t, q_thresh=x, outdir=out, meme_bin=bindir) for x in Q_THRESHES
+    ]
+    assert counts == [_oracle(rows, x) for x in Q_THRESHES]
+    assert counts == sorted(counts)
+    assert counts[-1] <= len({r[0] for r in rows})
+
+    shuffled = rows * 2
+    random.Random(seed).shuffle(shuffled)
+    fake_tomtom.table = _table(shuffled)
+    assert match_count(q, t, q_thresh=0.1, outdir=out, meme_bin=bindir) == counts[4]
+
+
+@pytest.mark.parametrize(("pool", "seed"), CASES, ids=[f"{p}-{s}" for p, s in CASES])
+def test_read_tomtom_returns_every_row_as_written(tmp_path, pool, seed):
+    """Every row comes back, in order, its IDs as the text TOMTOM printed and
+    its q-value as the number."""
+    rows = _draw_rows(pool, seed)
+    p = tmp_path / "tomtom.tsv"
+    p.write_text(_table(rows), encoding="utf-8")
+    df = read_tomtom(p)
+    assert list(df.columns) == TT_HEADER.rstrip("\n").split("\t")
+    assert df["Query_ID"].tolist() == [r[0] for r in rows]
+    assert df["Target_ID"].tolist() == [r[1] for r in rows]
+    assert df["q-value"].tolist() == [float(r[2]) for r in rows]
+    assert df["q-value"].dtype == "float64"
+    assert df["Overlap"].dtype == "int64"
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    ["", _tt_trailer("-oc x q t"), _tt_trailer("-oc x q t")[1:]],
+    ids=["no_trailer", "real_trailer", "trailer_without_blank_line"],
+)
+def test_the_table_reads_the_same_whatever_follows_it(tmp_path, trailer):
+    """The table is the lines that hold a tab, so the rows read alike with
+    TOMTOM's trailer, without it, and with it unseparated."""
+    rows = _draw_rows("mixed", 0)
+    p = tmp_path / "tomtom.tsv"
+    body = _table(rows).split("\n\n# Tomtom", 1)[0] + "\n"
+    p.write_text(body + trailer, encoding="utf-8")
+    df = read_tomtom(p)
+    assert df["Query_ID"].tolist() == [r[0] for r in rows]
+    assert len(df) == len(rows)
+
+
+@pytest.mark.parametrize(
+    ("kw", "flags"),
+    [
+        ({}, ["-thresh", "0.5", "-dist", "ed", "-min-overlap", "4"]),
+        (
+            {"no_ssc": True},
+            ["-no-ssc", "-thresh", "0.5", "-dist", "ed", "-min-overlap", "4"],
+        ),
+        ({"thresh": 1e-05}, ["-thresh", "1e-05", "-dist", "ed", "-min-overlap", "4"]),
+        ({"thresh": 1}, ["-thresh", "1", "-dist", "ed", "-min-overlap", "4"]),
+        (
+            {"dist": "sandelin", "min_overlap": 1},
+            ["-thresh", "0.5", "-dist", "sandelin", "-min-overlap", "1"],
+        ),
+    ],
+    ids=["defaults", "no_ssc", "small_thresh", "int_thresh", "dist_overlap"],
+)
+@pytest.mark.parametrize(
+    "target_names",
+    [["t1.meme"], ["t1.meme", "t2.meme"], ["t1.meme", "t1.meme"], ["ü n i.meme"]],
+    ids=["one", "two", "duplicate", "unicode_space"],
+)
+def test_run_tomtom_argv_is_exe_outdir_flags_query_then_targets_in_order(
+    tmp_path, fake_tomtom, kw, flags, target_names
+):
+    """Each option lands as one argv element after its flag; the query and then
+    every target, repeats included, follow in the order given, each one element
+    however it is spelled."""
+    (q,) = _motif_files(tmp_path, "query.meme")
+    targets = [tmp_path / n for n in target_names]
+    _motif_files(tmp_path, *dict.fromkeys(target_names))
+    out = tmp_path / "out"
+    assert run_tomtom(q, targets, out, meme_bin=fake_tomtom.exe.parent, **kw) == (
+        out / "tomtom.tsv"
+    )
+    assert fake_tomtom.argvs == [
+        [str(fake_tomtom.exe), "-oc", str(out), *flags, str(q), *map(str, targets)]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target", "dirname"),
+    [
+        ("run_1/streme.txt", "tomtom_vs_run_1"),
+        ("perm/0007/streme.txt", "tomtom_vs_0007"),
+        ("null_7.meme", "tomtom_vs_null_7"),
+        ("db.v2.meme", "tomtom_vs_db.v2"),
+        ("Mötif dir/streme.txt", "tomtom_vs_Mötif dir"),
+    ],
+)
+def test_the_default_outdir_is_the_query_dir_and_the_targets_dir_or_stem(
+    tmp_path, fake_tomtom, monkeypatch, target, dirname
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "q").mkdir()
+    (q,) = _motif_files(tmp_path / "q", "query.meme")
+    t = Path(target)
+    t.parent.mkdir(parents=True, exist_ok=True)
+    _motif_files(tmp_path, target)
+    assert match_count(q, target, meme_bin=fake_tomtom.exe.parent) == 1
+    expected = tmp_path / "q" / dirname
+    assert fake_tomtom.argvs == [_count_argv(fake_tomtom.exe, expected, q, t)]
+    assert (expected / "tomtom.tsv").is_file()
