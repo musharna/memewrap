@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import completed
 
 from memewrap import _table as table_module
 from memewrap import ame as ame_module
@@ -225,7 +226,7 @@ class Meter:
             stdout = AME_TSV
         else:
             raise AssertionError(f"unexpected binary launched: {argv}")
-        return subprocess.CompletedProcess(argv, 0, stdout, "")
+        return completed(argv, 0, stdout, "", kwargs)
 
     # ---- subprocess.Popen, for run_fimo_parallel's `fimo --text` -------
     def popen(self, cmd, stdout=None, stderr=None, text=None):
@@ -319,10 +320,11 @@ def meter(tmp_path, monkeypatch):
         m.opens.append((name, mode))
         return _CountedFile(open(file, mode, *a, **k), m, name)
 
-    # fimo.py and _table.py call the builtin by name; a module global shadows
-    # it in that module only.
-    monkeypatch.setattr(fimo_module, "open", counted_open, raising=False)
-    monkeypatch.setattr(table_module, "open", counted_open, raising=False)
+    # fimo.py, _table.py and tomtom.py call the builtin by name; a module
+    # global shadows it in that module only. (read_tomtom opens its table
+    # itself, to keep rows whose motif ID starts with "#".)
+    for mod in (fimo_module, table_module, tomtom_module):
+        monkeypatch.setattr(mod, "open", counted_open, raising=False)
 
     # Either API reads the whole file; which one a wrapper uses is its own
     # choice (run_sea moved from read_text to read_bytes), the count is not.
@@ -344,6 +346,31 @@ def meter(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "read_text", whole_read(Path.read_text))
     monkeypatch.setattr(Path, "read_bytes", whole_read(Path.read_bytes))
+
+    # A wrapper's own Path.open is an open like the builtin's: run_ame peeks at
+    # ame.tsv's header through it. The opens that Path's read_*/write_* make
+    # internally are not counted again; writes are not reads.
+    def nested(real):
+        def call(self, *a, **k):
+            depth[0] += 1
+            try:
+                return real(self, *a, **k)
+            finally:
+                depth[0] -= 1
+
+        return call
+
+    monkeypatch.setattr(Path, "write_text", nested(Path.write_text))
+    monkeypatch.setattr(Path, "write_bytes", nested(Path.write_bytes))
+
+    real_path_open = Path.open
+
+    def path_open(self, mode="r", *a, **k):
+        if depth[0] == 0:
+            m.opens.append((self.name, mode))
+        return real_path_open(self, mode, *a, **k)
+
+    monkeypatch.setattr(Path, "open", path_open)
 
     real_read_csv = pd.read_csv
 
@@ -411,10 +438,12 @@ def test_the_network_guard_refuses_and_counts_a_connect(_no_network):
 def test_the_meter_sees_a_launch_and_refuses_an_unknown_binary(meter):
     """Positive and negative control for the subprocess fake itself."""
     proc = subprocess.run([meter.tool("sea"), "--text"], capture_output=True)
+    assert proc.stdout == SEA_TSV.encode()  # bytes, as the real call returns
+    proc = subprocess.run([meter.tool("sea"), "--text"], capture_output=True, text=True)
     assert proc.stdout == SEA_TSV
     with pytest.raises(AssertionError, match="unexpected binary"):
         subprocess.run(["/bin/true"])
-    assert meter.runs == [[meter.tool("sea"), "--text"], ["/bin/true"]]
+    assert meter.runs == [[meter.tool("sea"), "--text"]] * 2 + [["/bin/true"]]
 
 
 # --------------------------------------------------------------------------
@@ -916,11 +945,14 @@ def test_run_ame_takes_every_motif_file_in_one_launch_and_reads_back_once(
         ]
     ]
     assert meter.lookups == ["ame"]
-    assert meter.file_reads == ["ame.tsv"]
-    assert meter.opens == []
+    # Read back once: one open of ame.tsv, to check its header, and no
+    # whole-file read.
+    assert meter.file_reads == []
+    assert meter.opens == [("ame.tsv", "rb")]
     assert meter.read_csvs == []
 
     # Parsing it is one open of ame.tsv and one parse of the lines read.
+    meter.opens.clear()
     assert list(read_ame(tsv)["motif_ID"]) == ["PLANTED1", "DECOY1"]
     assert meter.opens == [("ame.tsv", "r")]
     assert meter.read_csvs == ["<buffer>"]
