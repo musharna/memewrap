@@ -575,14 +575,7 @@ def test_verify_tools_swallows_only_MemeToolNotFound(tmp_path, monkeypatch):
         assert str(e.value) == f"[Errno 13] Permission denied: '{tmp_path}/fimo'"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "find_tool returns a relative path for a relative meme_bin; meme_bin='.' "
-        "gives bare 'streme', which subprocess looks up on PATH, not in '.'"
-    ),
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_a_relative_meme_bin_runs_the_binary_find_tool_checked(
     tmp_path, monkeypatch, meme
 ):

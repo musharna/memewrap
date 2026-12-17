@@ -631,12 +631,7 @@ def test_run_fimo_text_does_not_write_through_a_symlink_at_its_part_file(
     assert out.read_text() == FIMO_HEADER + FIMO_ROW
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="find_tool promises an absolute path but returns a relative one for "
-    "a relative MEME_BIN or meme_bin=, which names a different file after a chdir",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_find_tool_returns_an_absolute_path_for_a_relative_meme_bin(
     tmp_path, monkeypatch
 ):

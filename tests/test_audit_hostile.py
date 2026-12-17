@@ -1141,12 +1141,7 @@ def test_run_ame_leaves_no_ame_tsv_when_a_zero_exit_prints_no_table(tmp_path, fa
 # --- Bug 10: find_tool(meme_bin="") returns a relative, slash-free path ---
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="find_tool: meme_bin='' becomes Path('.'), so it checks ./streme and "
-    "returns Path('streme'), which subprocess then looks up on PATH",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_find_tool_with_an_empty_meme_bin_returns_the_path_it_checked(
     tmp_path, fake, monkeypatch
 ):

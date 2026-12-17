@@ -851,11 +851,7 @@ def test_match_count_keeps_each_targets_detail_when_targets_share_a_directory(
     assert list(read_tomtom(Path(first) / "tomtom.tsv")["Target_ID"]) == ["null_1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="meme_bin='.' verifies ./streme but launches the bare name 'streme', which exec resolves on PATH",
-)
+# Was xfail(strict=True) until #35 fixed the bug; now a regression guard.
 def test_meme_bin_dot_launches_the_binary_it_verified(meme, inputs, monkeypatch):
     """tools.py:84-86. Path('.') / 'streme' is Path('streme'); find_tool checks
     the file in the working directory and returns the relative Path, and
