@@ -586,11 +586,7 @@ def _fimo_oc_writer(table):
     return effect
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo unlinks out_tsv before FIMO starts without checking it is not "
-    "an input: out_tsv == fasta (or == motifs) deletes the caller's input file",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 @pytest.mark.parametrize("which", ["fasta", "motifs"])
 @pytest.mark.parametrize("text", [False, True], ids=["oc", "text"])
 def test_run_fimo_with_out_tsv_equal_to_an_input_leaves_the_input_intact(
@@ -620,12 +616,7 @@ def test_run_fimo_with_out_tsv_equal_to_an_input_leaves_the_input_intact(
     assert len(fake.argvs) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc work dir keeps the previous run's fimo.tsv, so a "
-    "second call whose FIMO exits 0 without writing one returns the FIRST run's "
-    "hits instead of raising 'fimo exited 0 but wrote no ...'",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_a_second_run_fimo_that_writes_no_table_does_not_return_the_first_runs(
     tmp_path, bindir, monkeypatch
 ):
@@ -724,11 +715,7 @@ def test_a_second_parallel_scan_with_fewer_chunks_merges_only_its_own(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel: when Popen raises for chunk k, the processes already "
-    "launched for chunks < k are never waited and their stdout files never closed",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_a_launch_failure_part_way_reaps_the_chunks_already_started(
     tmp_path, bindir, monkeypatch
 ):
@@ -777,11 +764,7 @@ def test_numeric_looking_sequence_names_are_matched_as_the_strings_fimo_wrote(tm
     assert X.tolist() == [[16.0], [12.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix with a duplicate gene id maps it to its LAST "
-    "position only: ['g1', 'g2', 'g1'] gives row 0 all zeros, row 2 the score",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_a_duplicate_gene_id_is_refused_or_fills_every_row_it_labels(tmp_path):
     t = _write(tmp_path / "f.tsv", FIMO_HEADER + _fimo_row("g1", 16))
     assert build_feature_matrix(t, ["g1", "g2"], ["PLANTED1"]).tolist() == [
