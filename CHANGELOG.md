@@ -6,6 +6,55 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
+  The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
+  `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
+  wrote no fimo.tsv" check only asked whether the file existed. A rerun whose FIMO
+  exited 0 without writing one passed the check with the earlier run's `fimo.tsv` and
+  returned those hits as this run's. That `fimo.tsv` is now removed before FIMO starts,
+  so such a run raises `FimoError` as intended. Nothing else in the work directory is
+  touched.
+- **`run_fimo` refuses an `out_tsv` that is one of its inputs instead of deleting it.**
+  `run_fimo` removes `out_tsv` before FIMO starts (so a failed run leaves no table),
+  and takes its three paths positionally: with `out_tsv` and `motifs` swapped and a
+  table from an earlier run in place, both input checks passed and the motif file was
+  deleted. An `out_tsv` that names the FASTA's or the motif file's directory entry
+  (directly, or through a symlinked directory) now raises `ValueError` before anything
+  on disk changes. A symlink *to* an input is still accepted as `out_tsv`: it is
+  replaced, and the input it pointed to is left whole.
+- **`run_fimo(text=True)` no longer leaves `.<name>.part` behind when FIMO never
+  finishes.** The partial-output file was removed only on a non-zero exit. When
+  `subprocess.run` raised instead -- a `fimo` the system cannot execute (`OSError`,
+  e.g. a truncated or wrong-architecture binary), or Ctrl-C during a scan -- it stayed
+  beside `out_tsv`. It is now removed however the run ends; the exception reaches the
+  caller unchanged.
+- **A `run_fimo_parallel` scan that raises no longer leaves FIMO processes running.**
+  Chunks are launched one after another and then waited for. If a launch raised --
+  `OSError: [Errno 24] Too many open files` once `n_chunks` meets the open-file limit
+  (each chunk holds two descriptors) -- or the wait was interrupted (Ctrl-C), every
+  chunk already started kept scanning, unwaited, with its output file open. They are
+  now killed, reaped and closed before the exception reaches the caller, unchanged.
+- **`run_fimo_parallel` chunks no longer wait on each other's stderr.** Each chunk's
+  stderr was a pipe, read only when the collection loop reached that chunk. FIMO
+  writes about 70 bytes of stderr per motif while it scans, so with more than about
+  900 motifs every chunk after the first filled its 64 KiB pipe and stopped mid-scan
+  until the chunks before it had finished. On 400 sequences x 3,000 motifs with
+  FIMO 5.5.9, 4 chunks took 73 s against 91 s for one process. Every chunk's stderr
+  is now drained at once, each on its own thread; on a slower host the same scan
+  took 254 s in 4 chunks against 828 s for one process, with the same rows. A
+  failed chunk's message still ends with the last 400 characters of its stderr.
+- **`build_feature_matrix` fills every copy of a repeated gene or motif ID.** An ID
+  listed twice in `gene_ids` (or `motif_ids`) kept its scores only in its last
+  position; each earlier copy was all zeros, which reads as "no hit". The matrix is
+  still shaped and ordered exactly as the lists are, and every copy now carries the
+  same scores. Matrices for lists without repeats are unchanged.
+- **`build_feature_matrix` keeps hits on sequences and motifs named `NA`, `None`,
+  `null`, `nan`, `N/A`, ...** pandas reads those names as missing values by default,
+  and a missing value matches no ID, so every hit on such a sequence or motif was
+  dropped and its row or column read as "no hit". FIMO 5.5.9 prints these names back
+  exactly as written. Fixed by reading FIMO's ID columns as text (the identifier entry
+  below); regression tests cover each of pandas' 18 missing-value spellings, and a
+  sequence named `NA` and a motif named `null` against real FIMO.
 - **`read_tomtom` keeps a row whose motif ID starts with `#`.** TOMTOM accepts
   `MOTIF #1` and writes "#1" at the start of its rows, and the row was dropped as if it
   were TOMTOM's `#` provenance trailer, so `match_count` did not count that motif (0

@@ -960,12 +960,6 @@ def test_run_streme_uses_a_control_whose_relative_name_starts_with_a_dash(
 # --- Bug 6: run_fimo deletes its own input when out_tsv names it ----------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=FimoError,
-    reason="run_fimo unlinks out_tsv before FIMO starts, so out_tsv equal to "
-    "the FASTA or motif file deletes the caller's input",
-)
 @pytest.mark.parametrize("victim", ["fasta", "motifs"])
 def test_run_fimo_refuses_an_out_tsv_that_is_one_of_its_inputs(tmp_path, fake, victim):
     p, _, m = _inputs(tmp_path / "in")

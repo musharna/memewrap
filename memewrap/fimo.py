@@ -40,9 +40,12 @@ leading header line in every chunk regardless of index.
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
+import threading
 import warnings
 from pathlib import Path
+from typing import IO
 
 import numpy as np
 import pandas as pd
@@ -156,13 +159,23 @@ def run_fimo(
 
     A run that raises leaves nothing at `out_tsv`: a table from an earlier run
     there is removed before FIMO starts, and the new one is written only after
-    FIMO exits 0.
+    FIMO exits 0. So an `out_tsv` that names `fasta` or `motifs` is refused with
+    ValueError before anything is removed.
     """
     fasta, motifs, out_tsv = Path(fasta), Path(motifs), Path(out_tsv)
     if not fasta.is_file():
         raise FileNotFoundError(f"FASTA does not exist: {fasta}")
     if not motifs.is_file():
         raise FileNotFoundError(f"motif file does not exist: {motifs}")
+    # out_tsv is unlinked below, so an out_tsv naming an input's directory entry
+    # -- arguments swapped, or the same entry through a symlinked directory --
+    # would delete that input. (A symlink TO an input is a different entry:
+    # unlinking it leaves the input whole.)
+    for role, src in (("fasta", fasta), ("motifs", motifs)):
+        if _dir_entry(out_tsv) == _dir_entry(src):
+            raise ValueError(
+                f"out_tsv {out_tsv} is the {role} input; run_fimo would delete it"
+            )
     out_tsv.parent.mkdir(parents=True, exist_ok=True)
     fimo_exe = str(find_tool("fimo", meme_bin))
     # out_tsv is where the caller reads hits. An earlier run's table left there,
@@ -174,17 +187,25 @@ def run_fimo(
         cmd = [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(fasta)]
         # Streamed beside out_tsv and renamed into place only after a zero exit.
         part = out_tsv.with_name(f".{out_tsv.name}.part")
-        with open(part, "w") as fh:
-            proc = subprocess.run(
-                cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
-            )
-        if proc.returncode != 0:
-            part.unlink()
-        _raise_if_failed(proc, cmd)
-        part.replace(out_tsv)
+        try:
+            with open(part, "w") as fh:
+                proc = subprocess.run(
+                    cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
+                )
+            _raise_if_failed(proc, cmd)
+            part.replace(out_tsv)
+        finally:
+            # Gone after the rename; otherwise this run's partial stdout -- a
+            # non-zero exit, or FIMO never started (ENOEXEC) or interrupted.
+            part.unlink(missing_ok=True)
         return out_tsv
 
     workdir = out_tsv.parent / f".{out_tsv.stem}_fimo_oc"
+    produced = workdir / "fimo.tsv"
+    # The work dir outlives the run, so an earlier run's fimo.tsv is still in
+    # it. Removed first, the postcondition below can only pass on a table THIS
+    # run wrote.
+    produced.unlink(missing_ok=True)
     cmd = [
         fimo_exe,
         "--oc",
@@ -200,7 +221,6 @@ def run_fimo(
         cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False
     )
     _raise_if_failed(proc, cmd)
-    produced = workdir / "fimo.tsv"
     if not produced.is_file():
         raise FimoError(
             f"fimo exited 0 but wrote no {produced}\n  command: {' '.join(cmd)}"
@@ -211,6 +231,32 @@ def run_fimo(
                 continue  # FIMO's trailing provenance comments and blank line
             dst.write(line)
     return out_tsv
+
+
+def _stop(
+    procs: list[tuple[subprocess.Popen, IO[str], Path]],
+    drains: list[threading.Thread],
+) -> None:
+    """Kill, reap and close every chunk launched so far."""
+    for p, _, _ in procs:
+        p.kill()  # a no-op for a child already reaped
+    for t in drains:
+        t.join()  # its communicate() returns once the killed child's pipe closes
+    for p, fh, _ in procs:
+        p.wait()
+        err = getattr(p, "stderr", None)
+        if err is not None:
+            err.close()  # left open when no drain ran (a launch raised)
+        fh.close()
+
+
+def _dir_entry(p: Path) -> Path:
+    """The directory entry `p` names: its parent resolved, its own name kept.
+
+    Two paths with the same entry are one file to `unlink`; a symlink and its
+    target are two entries.
+    """
+    return Path(os.path.realpath(p.parent)) / p.name
 
 
 def _raise_if_failed(proc: subprocess.CompletedProcess, cmd: list[str]) -> None:
@@ -278,35 +324,75 @@ def run_fimo_parallel(
     chunks = split_fasta(fasta, outdir, n_chunks)
 
     fimo_exe = str(find_tool("fimo", meme_bin))
-    procs = []
-    for i, ch in enumerate(chunks):
-        o = outdir / f"fimo_{i}.txt"
+    procs: list[tuple[subprocess.Popen, IO[str], Path]] = []
+    drains: list[threading.Thread] = []
+    try:
+        for i, ch in enumerate(chunks):
+            o = outdir / f"fimo_{i}.txt"
 
-        # launched concurrently and each child writes to its own stdout for as
-        # long as it runs, so the file must stay open past the end of this
-        # iteration. It is closed in the collection loop below, after wait().
-        fh = open(o, "w")  # noqa: SIM115
-        p = subprocess.Popen(
-            [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
-            stdout=fh,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        procs.append((p, fh, o))
+            # launched concurrently and each child writes to its own stdout for
+            # as long as it runs, so the file must stay open past the end of
+            # this iteration. It is closed in the collection loop below, after
+            # the child is reaped -- or in the handler, if anything raises first.
+            fh = open(o, "w")  # noqa: SIM115
+            try:
+                p = subprocess.Popen(
+                    [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
+                    stdout=fh,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            except BaseException:
+                fh.close()
+                raise
+            procs.append((p, fh, o))
 
-    failures = []
-    outs: list[Path] = []
-    for p, fh, o in procs:
-        _, err = p.communicate()
-        fh.close()
-        if p.returncode != 0:
-            # Collect every failure before raising. The source raised on the
-            # first, leaving the remaining children running and unwaited.
-            failures.append(
-                f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
-            )
-        else:
-            outs.append(o)
+        # Every chunk's stderr pipe is drained at once, one thread per chunk.
+        # FIMO writes ~70 bytes of stderr per motif AS IT SCANS, so drained one
+        # chunk at a time, a pipe fills past ~900 motifs and its chunk blocks
+        # mid-scan until every chunk before it has finished. An exception a
+        # drain caught (Ctrl-C included) is re-raised here, in the caller.
+        errs: list[str | None] = [None] * len(procs)
+        done: queue.SimpleQueue = queue.SimpleQueue()
+
+        def drain(k: int, p: subprocess.Popen) -> None:
+            try:
+                done.put((k, p.communicate()[1]))
+            except BaseException as e:  # handed to the caller below
+                done.put((k, e))
+
+        drains = [
+            threading.Thread(target=drain, args=(k, p), daemon=True)
+            for k, (p, _, _) in enumerate(procs)
+        ]
+        for t in drains:
+            t.start()
+        for _ in drains:
+            # As they finish, so the first exception is raised at once rather
+            # than after every other chunk has run to the end.
+            k, got = done.get()
+            if isinstance(got, BaseException):
+                raise got
+            errs[k] = got
+
+        failures = []
+        outs: list[Path] = []
+        for (p, fh, o), err in zip(procs, errs, strict=True):
+            fh.close()
+            if p.returncode != 0:
+                # Collect every failure before raising. The source raised on the
+                # first, leaving the remaining children running and unwaited.
+                failures.append(
+                    f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
+                )
+            else:
+                outs.append(o)
+    except BaseException:
+        # A launch that raised (EMFILE once n_chunks meets the open-file limit)
+        # or an interrupted wait: every chunk already started would otherwise
+        # keep scanning, unwaited, into a file nothing reads.
+        _stop(procs, drains)
+        raise
     if failures:
         raise FimoError("FIMO chunk(s) failed:\n  " + "\n  ".join(failures))
 
@@ -319,11 +405,12 @@ def build_feature_matrix(
     """(n_genes, n_motifs) matrix of the MAX FIMO score per pair; 0 where no hit.
 
     Rows and columns follow `gene_ids` / `motif_ids` exactly, so the caller's
-    label vectors stay aligned. A gene or motif absent from the scan is an
-    all-zero row/column rather than a missing one -- dropping it would silently
-    shift every downstream index. IDs are compared as text, `str(id)` against
-    the name FIMO printed, so `4609` and `"4609"` both find a sequence named
-    `4609`, and `"0012"` is not `12`. A scan with no hits at all is an empty file
+    label vectors stay aligned; an id listed twice has its scores in both
+    places. A gene or motif absent from the scan is an all-zero row/column
+    rather than a missing one -- dropping it would silently shift every
+    downstream index. IDs are compared as text, `str(id)` against the name FIMO
+    printed, so `4609` and `"4609"` both find a sequence named `4609`, and
+    `"0012"` is not `12`. A scan with no hits at all is an empty file
     (FIMO writes no header then) and gives the all-zero matrix.
 
     Note that 0 means "no hit at the scan threshold", not "score zero". FIMO
@@ -335,9 +422,11 @@ def build_feature_matrix(
     """
     gene_ids, motif_ids = list(gene_ids), list(motif_ids)
     # IDs are matched as text: FIMO's columns are the FASTA and MOTIF names as
-    # written, and a caller's IDs may be numbers read from a label file.
-    idx = {str(g): i for i, g in enumerate(gene_ids)}
-    mdx = {str(m): j for j, m in enumerate(motif_ids)}
+    # written, and a caller's IDs may be numbers read from a label file. Each id
+    # maps to EVERY position it holds: a repeated id is the same gene or motif
+    # in each row/column it labels, so each copy carries its scores.
+    idx = _positions([str(g) for g in gene_ids])
+    mdx = _positions([str(m) for m in motif_ids])
     X = np.zeros((len(gene_ids), len(motif_ids)))
 
     cols = ["motif_id", "sequence_name", "score"]
@@ -360,5 +449,12 @@ def build_feature_matrix(
         return X
     grp = df.groupby(["sequence_name", "motif_id"], sort=False)["score"].max()
     for (g, m), s in grp.items():
-        X[idx[g], mdx[m]] = s
+        X[np.ix_(idx[g], mdx[m])] = s
     return X
+
+
+def _positions(ids: list) -> dict:
+    out: dict = {}
+    for i, k in enumerate(ids):
+        out.setdefault(k, []).append(i)
+    return out

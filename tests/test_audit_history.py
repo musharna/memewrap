@@ -898,14 +898,6 @@ def test_match_count_default_outdir_is_distinct_per_target(tmp_path, bindir, fak
     assert jaspar_dir != homer_dir
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo(text=False) checks that <out>/.<stem>_fimo_oc/fimo.tsv "
-    "exists, not that this run wrote it (fimo.py:203-204); the workdir is "
-    "reused, so a FIMO that exits 0 without writing returns the previous "
-    "scan's hits",
-)
 def test_run_fimo_oc_never_returns_an_earlier_scans_hits(tmp_path, bindir, fake_run):
     fasta, _, motifs = _inputs(tmp_path)
     other = _fasta(tmp_path / "other.fa", [("o0", "GGGGGGGG")])

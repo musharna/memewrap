@@ -241,11 +241,6 @@ def fake_fimo_oc(tmp_path, monkeypatch):
         pytest.param("hits.txt", id="other-out_tsv-same-stem"),
     ],
 )
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo does not clear its --oc work dir, so a FIMO that exits 0 "
-    "without writing fimo.tsv returns the table an earlier call left there",
-)
 def test_run_fimo_does_not_return_an_earlier_calls_table(
     tmp_path, fake_fimo_oc, second_out
 ):

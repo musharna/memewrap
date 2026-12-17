@@ -353,10 +353,6 @@ def test_a_failed_ame_oc_run_leaves_no_ame_tsv(tmp_path, fake_ame):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo --oc returns an earlier run's fimo.tsv left in its reused workdir",
-)
 def test_an_oc_run_that_writes_no_table_does_not_return_the_previous_runs(
     tmp_path, fake_fimo
 ):

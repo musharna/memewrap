@@ -527,12 +527,6 @@ def test_a_latin1_byte_on_fimo_text_stdout_is_copied_not_decoded(tmp_path, fake)
 # ==========================================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo unlinks out_tsv before checking it is not an input, so "
-    "run_fimo(x.fa, db, out_tsv=x.fa) deletes the caller's FASTA (or motif file)",
-)
 @pytest.mark.parametrize("clobbered", ["fasta", "motifs"])
 def test_run_fimo_never_deletes_an_input_given_as_out_tsv(tmp_path, fake, clobbered):
     fa = _fasta(tmp_path / "in.fa")
@@ -644,13 +638,6 @@ def test_find_tool_returns_an_absolute_path_for_a_relative_meme_bin(
 
 
 @pytest.mark.filterwarnings("ignore:fimo --text streams hits")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo_parallel: when launching chunk k fails (EMFILE/EAGAIN at "
-    "open() or Popen), chunks 0..k-1 keep running unwaited and their output "
-    "handles stay open",
-)
 def test_a_failed_chunk_launch_reaps_the_chunks_already_running(
     tmp_path, monkeypatch, fake
 ):

@@ -698,11 +698,6 @@ def test_queries_in_one_directory_do_not_share_a_default_outdir(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo(--oc) never clears its .<stem>_fimo_oc workdir, so a FIMO that "
-    "exits 0 without writing fimo.tsv returns the previous run's hits instead of raising",
-)
 def test_an_oc_rerun_that_writes_no_table_does_not_return_the_previous_runs(tmp_path):
     bindir = _bindir(tmp_path)
     db = tmp_path / "db.meme"
