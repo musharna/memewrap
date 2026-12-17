@@ -40,6 +40,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   5.5.9. `read_sea` still reads the table as text in the locale's encoding, so it
   raises on such a table.
 
+- **`run_streme` raises `StremeError`, not `UnicodeDecodeError`, when STREME's output
+  is not UTF-8.** STREME names a bad sequence letter by its first byte alone, so a
+  primary or control FASTA with a non-ASCII character in a sequence (a stray `µ` or
+  curly quote) makes it print `unknown letter '\xc2'`, which is not UTF-8. The strict
+  decode inside `subprocess.run` raised `UnicodeDecodeError`, which dropped STREME's
+  message and skipped the cleanup, so the 0-byte `streme.txt` STREME leaves stayed in
+  `outdir` to be read as "no motifs found". STREME's output is now decoded as UTF-8
+  with undecodable bytes shown as `\xNN`; the run raises `StremeError` carrying the
+  message and leaves no `streme.txt`. Seen with bioconda STREME 5.5.9.
+- **`run_streme` refuses an `nmotifs` that is not a whole number instead of silently
+  running a significance-based search.** STREME reads `--nmotifs` as a C integer
+  prefix, so `nmotifs=True`, `0.5`, `nan` or `inf` reached it as text it reads as 0,
+  which means "no count, stop on `--thresh`": a count-based run came back as a
+  significance-based one (4 motifs instead of 1 on the test corpus), and `2.5` ran as
+  2. These now raise `ValueError` ("nmotifs must be a whole number, got ...") before
+  STREME starts. A whole number of any numeric type (`1.0`, `numpy.int64(3)`) is sent
+  as the decimal integer (`--nmotifs 1`, not `--nmotifs 1.0`); STREME's result for it
+  is unchanged. Seen with bioconda STREME 5.5.9.
+- **`run_streme` no longer creates `outdir` when STREME cannot be found.** The binary
+  was looked up after the output directory (and its parents) had been made, so a
+  `MemeToolNotFound` left a new, empty directory behind, against the docstring's
+  promise that a run refused before launch leaves `outdir` as it was. The exception and
+  its message are unchanged.
+
 - **`find_tool` returns an absolute path, so the binary it checked is the one that
   runs.** A relative `meme_bin=`, `MEME_BIN` or `PATH` entry came back relative, and
   `meme_bin="."` (or `MEME_BIN=.`) came back as the bare name `streme`, which every
