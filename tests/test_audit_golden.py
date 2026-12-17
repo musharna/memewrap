@@ -942,13 +942,7 @@ def test_run_fimo_failure_messages_and_what_each_leaves(tmp_path, fake, bindir):
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fimo.py:203 run_fimo's --oc postcondition checks that <workdir>/fimo.tsv "
-    "exists, not that this run wrote it, so a rerun that writes none returns the "
-    "earlier run's hits",
-)
+# Was xfail(strict=True) until #33 fixed the bug; now a regression guard.
 def test_an_oc_rerun_that_writes_no_table_does_not_return_the_last_ones(
     tmp_path, fake, bindir
 ):
