@@ -49,8 +49,21 @@ from memewrap import (
 )
 
 REPO = Path(__file__).resolve().parent.parent
-BENCH = REPO / "bench"
-HOOKS = REPO / "scripts" / "guardrails-hooks.py"
+
+
+def _repo_file(rel: str) -> Path:
+    """`rel` (a file beside the package, not in it) from the repository root.
+
+    mutmut runs this suite from a `mutants/` copy holding only the package and
+    `tests/`, so there the checkout it was copied from, one level up, is the
+    root (as `tests/test_audit_docs.py:_doc`). Resolved per test, never at
+    import: a lookup that raised at collection would abort the mutation run.
+    """
+    for root in (REPO, REPO.parent) if REPO.name == "mutants" else (REPO,):
+        if (root / rel).is_file():
+            return root / rel
+    pytest.fail(f"{rel} not found under {REPO}")
+
 
 _REAL_RUN = subprocess.run
 _STUB = (
@@ -125,7 +138,9 @@ def rb():
     """bench/run_bench.py as a module, without leaving its network guard on."""
     saved = (socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo)
     path_before = list(sys.path)
-    spec = importlib.util.spec_from_file_location("run_bench", BENCH / "run_bench.py")
+    spec = importlib.util.spec_from_file_location(
+        "run_bench", _repo_file("bench/run_bench.py")
+    )
     mod = importlib.util.module_from_spec(spec)
     sys.modules["run_bench"] = mod  # @dataclass resolves annotations through it
     try:
@@ -506,10 +521,11 @@ def test_a_judge_raising_on_one_tools_output_is_recorded_not_fatal(
 
 
 def _hook(monkeypatch, capsys, *paths) -> tuple[int, str, str]:
-    monkeypatch.setattr(sys, "argv", [str(HOOKS), *map(str, paths)])
+    hooks = _repo_file("scripts/guardrails-hooks.py")
+    monkeypatch.setattr(sys, "argv", [str(hooks), *map(str, paths)])
     capsys.readouterr()
     with pytest.raises(SystemExit) as e:
-        runpy.run_path(str(HOOKS), run_name="__main__")
+        runpy.run_path(str(hooks), run_name="__main__")
     out, err = capsys.readouterr()
     return e.value.code, out, err
 
@@ -600,13 +616,7 @@ def _inputs(tmp_path):
 
 # Both are stdout AME exited 0 with that is not a table. The second is the case
 # run_sea's comment names: a header behind a blank line, which read_ame parses
-# as a one-motif result.
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_ame writes AME's stdout to ame.tsv before checking it is a "
-    "table, so the AmeError leaves the rejected stdout behind as ame.tsv",
-)
+# as a one-motif result. (Was a strict xfail here; fixed on main by f00eb6a.)
 @pytest.mark.parametrize("stdout", ["", "\n" + AME_TABLE], ids=["empty", "blank-first"])
 def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(
     tmp_path, fake_binary, stdout
