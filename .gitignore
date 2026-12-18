@@ -7,3 +7,5 @@ dist/
 .venv/
 # bench/run_bench.py scratch inputs and tool outputs
 bench/.work/
+# coverage.py data file
+.coverage
