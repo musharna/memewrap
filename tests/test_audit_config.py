@@ -205,15 +205,39 @@ class FakeMeme:
             (d / names[tool]).write_text(oc_file)
         return rc, stdout, f"{tool} stderr\n"
 
+    @staticmethod
+    def _as_piped(data: str, kw: dict) -> str | bytes:
+        """What the real subprocess hands back through a PIPE: str only in text
+        mode (`text`, `encoding`, `errors` or `universal_newlines`), else bytes.
+        The wrappers differ -- run_ame reads bytes, run_sea decodes with its own
+        `errors=` -- so a fake that always answered str would test neither."""
+        if any(kw.get(k) for k in ("text", "encoding", "errors", "universal_newlines")):
+            return data
+        return data.encode("utf-8")
+
+    @staticmethod
+    def _to_file(fh, data: str) -> None:
+        """A file the wrapper opened itself takes what its mode takes."""
+        fh.write(data.encode("utf-8") if "b" in getattr(fh, "mode", "") else data)
+        fh.flush()
+
     def run(self, cmd, **kw):
         rc, out, err = self._answer(cmd)
         sink = kw.get("stdout")
         if hasattr(sink, "write"):
-            sink.write(out)
+            self._to_file(sink, out)
             out = None
-        elif not (kw.get("capture_output") or sink is subprocess.PIPE):
+        elif kw.get("capture_output") or sink is subprocess.PIPE:
+            out = self._as_piped(out, kw)
+        else:
             out = None
-        if not (kw.get("capture_output") or kw.get("stderr") is subprocess.PIPE):
+        errs = kw.get("stderr")
+        if hasattr(errs, "write"):
+            self._to_file(errs, err)
+            err = None
+        elif kw.get("capture_output") or errs is subprocess.PIPE:
+            err = self._as_piped(err, kw)
+        else:
             err = None
         return subprocess.CompletedProcess(cmd, rc, out, err)
 
@@ -224,14 +248,14 @@ class FakeMeme:
             def __init__(self) -> None:
                 rc, out, err = fake._answer(cmd)
                 if hasattr(stdout, "write"):
-                    stdout.write(out)
-                    stdout.flush()
+                    fake._to_file(stdout, out)
                 self.returncode = rc
                 self.args = cmd
-                self._err = err if stderr is subprocess.PIPE else None
+                self._err = (
+                    fake._as_piped(err, kw) if stderr is subprocess.PIPE else None
+                )
                 if hasattr(stderr, "write"):
-                    stderr.write(err)
-                    stderr.flush()
+                    fake._to_file(stderr, err)
 
             def communicate(self, *a, **k):
                 return None, self._err
@@ -351,10 +375,10 @@ def test_an_empty_MEME_BIN_means_unset_and_PATH_alone_is_searched(env, monkeypat
 def test_an_empty_meme_bin_argument_means_unset_like_an_empty_MEME_BIN(
     env, monkeypatch
 ):
-    """tools.py:59-60: `meme_bin is not None` admits "", and Path("") is ".".
+    """tools.py:59-63: `meme_bin is not None` admits "", and Path("") is ".".
     So `run_streme(..., meme_bin=cfg.get("meme_bin", ""))` searches whatever
     directory the process happens to be in -- often the data directory -- and
-    runs a `streme` planted there, while `MEME_BIN=""` (tools.py:62-63) is
+    runs a `streme` planted there, while `MEME_BIN=""` (tools.py:65-66) is
     treated as unset. The caller sees `find_tool` return `streme` from cwd."""
     planted = _exe(env.cwd / "streme")
     # Positive control: the environment variable's empty value means "unset".
@@ -774,8 +798,12 @@ def test_run_ame_control_has_no_default(env, meme_bin, inputs, tmp_path):
     out = tmp_path / "ame"
     with pytest.raises(TypeError) as e:
         run_ame(p, db, out)
-    assert str(e.value) == (
-        "run_ame() missing 1 required keyword-only argument: 'control'"
+    # Python's message names the function by its __name__, which is not ours to
+    # pin: under mutmut it is the trampoline's `x_run_ame__mutmut_orig`, and the
+    # whole-message form aborted the PR's mutation-smoke stats run. What IS ours
+    # is which argument is required, and that nothing else is missing.
+    assert str(e.value).endswith(
+        "() missing 1 required keyword-only argument: 'control'"
     )
     assert env.calls == []
 
@@ -907,7 +935,7 @@ FIMO_ZERO_THRESHOLDS = ["le-4", "abc", 0, -1e-4, math.nan]
 def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
     env, meme_bin, inputs, tmp_path
 ):
-    """fimo.py:174 (--text) and :193 (--oc): `thresh` goes to FIMO as `str(thresh)` unchecked.
+    """fimo.py:187 (--text) and :214 (--oc): `thresh` goes to FIMO as `str(thresh)` unchecked.
     FIMO reads `--thresh le-4` (a typo of 1e-4), `abc`, `0`, `-1e-4` or `nan`
     as 0, exits 0 and writes no hit, so run_fimo returns an empty table and
     build_feature_matrix the all-zero matrix: a "no motif occurs anywhere"
@@ -942,7 +970,7 @@ def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
 def test_run_fimo_parallel_refuses_a_threshold_fimo_reads_as_zero(
     env, meme_bin, inputs, tmp_path
 ):
-    """fimo.py:290, the same unchecked `str(thresh)` as run_fimo, sent to
+    """fimo.py:340, the same unchecked `str(thresh)` as run_fimo, sent to
     every chunk: the merged fimo.tsv is empty, which reads as no hits."""
     p, db = inputs["p"], inputs["db"]
     env.reply["fimo"] = (0, "", None)  # `fimo --text --thresh abc`: no stdout
@@ -970,7 +998,7 @@ def test_run_fimo_parallel_refuses_a_threshold_fimo_reads_as_zero(
 def test_run_fimo_refuses_a_max_stored_scores_below_one(
     env, meme_bin, inputs, tmp_path
 ):
-    """fimo.py:194-195 sends `--max-stored-scores` unchecked. FIMO 5.5.9 answers
+    """fimo.py:215-216 sends `--max-stored-scores` unchecked. FIMO 5.5.9 answers
     0 or a negative with "Warning: The maximum size of the heap cannot be
     decreased." and keeps its default heap, exit 0 -- so the docstring's "FIMO
     keeps at most `max_stored_scores` hits" silently does not hold (188 rows
@@ -995,7 +1023,7 @@ def test_run_fimo_refuses_a_max_stored_scores_below_one(
 def test_run_ame_with_no_motif_passing_the_threshold_is_an_empty_result(
     env, meme_bin, inputs, tmp_path
 ):
-    """ame.py:155-165: when no motif passes `--evalue-report-threshold`, AME
+    """ame.py:164-175: when no motif passes `--evalue-report-threshold`, AME
     5.5.9 exits 0 and writes no header at all -- a blank line and its
     provenance trailer (REAL_AME_NONE_PASS). That is not `rank\\t...`, so
     run_ame raises "ame exited 0 but produced no results table". read_ame's
@@ -1022,12 +1050,12 @@ def test_run_ame_with_no_motif_passing_the_threshold_is_an_empty_result(
 def test_run_ame_refuses_a_report_threshold_no_motif_can_pass(
     env, meme_bin, inputs, tmp_path
 ):
-    """ame.py:140-141 sends `--evalue-report-threshold` unchecked. AME 5.5.9
+    """ame.py:146-147 sends `--evalue-report-threshold` unchecked. AME 5.5.9
     takes 0, -1 and nan (and `abc`) with exit 0 and reports nothing, the same
     bytes as a real "none passed" run. Today that surfaces as the misleading
     "exited 0 but produced no results table"; with the defect above fixed it
-    would be a silent "nothing enriched". run_sea refuses `thresh <= 0` and NaN
-    is being refused there in #32."""
+    would be a silent "nothing enriched". run_sea refuses the same values
+    (`not thresh > 0`, NaN included, sea.py:155)."""
     p, c, db = inputs["p"], inputs["c"], inputs["db"]
     out = tmp_path / "ame"
     # Positive control: a strict but valid threshold reaches AME.
