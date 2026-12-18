@@ -40,6 +40,8 @@ that acts.
 
 from __future__ import annotations
 
+import math
+import numbers
 import os
 import subprocess
 from pathlib import Path
@@ -51,6 +53,16 @@ __all__ = ["StremeError", "run_streme"]
 
 class StremeError(RuntimeError):
     """STREME exited non-zero. Carries its stderr, which is where it says why."""
+
+
+def _is_whole(n: object) -> bool:
+    """A finite real number with no fractional part, and not a bool."""
+    return (
+        isinstance(n, numbers.Real)
+        and not isinstance(n, bool)
+        and math.isfinite(n)
+        and n == int(n)
+    )
 
 
 def run_streme(
@@ -84,14 +96,16 @@ def run_streme(
         extra: additional raw flags appended verbatim.
 
     Raises:
-        ValueError: both `nmotifs` and `thresh` given, or a width bound is invalid.
+        ValueError: both `nmotifs` and `thresh` given, `nmotifs` is not a
+            positive whole number, or a width bound is invalid.
         StremeError: STREME exited non-zero, or exited 0 without writing
             `<outdir>/streme.txt`.
 
     Once STREME is launched, a run that raises leaves no `streme.txt` in
     `outdir`, not even an earlier run's: it is removed before STREME starts.
     STREME's other outputs there (HTML, XML, TSV) are its own and are not
-    touched. Arguments refused before launch leave `outdir` as it was.
+    touched. Arguments refused before launch, and a STREME that cannot be
+    found, leave `outdir` as it was.
     """
     if nmotifs is not None and thresh is not None:
         raise ValueError(
@@ -100,8 +114,16 @@ def run_streme(
             "and the run stops at a fixed count regardless of significance. "
             "Pass one."
         )
-    if nmotifs is not None and nmotifs <= 0:
-        raise ValueError(f"nmotifs must be positive, got {nmotifs}")
+    if nmotifs is not None:
+        # STREME reads --nmotifs as a C integer prefix: "True", "0.5", "nan" and
+        # "inf" all read as 0, which means "no count, stop on --thresh", so a
+        # count-based run silently became a significance-based one. Send only
+        # the decimal integer the caller meant.
+        if not _is_whole(nmotifs):
+            raise ValueError(f"nmotifs must be a whole number, got {nmotifs!r}")
+        if nmotifs <= 0:
+            raise ValueError(f"nmotifs must be positive, got {nmotifs}")
+        nmotifs = int(nmotifs)
     # STREME's documented floor. Catching it here turns a subprocess failure
     # several seconds in into an immediate, readable error.
     if minw < 3:
@@ -114,11 +136,14 @@ def run_streme(
         if not p.is_file():
             raise FileNotFoundError(f"{label} FASTA does not exist: {p}")
 
+    # Resolved before outdir is created: a missing binary is refused before
+    # launch, and such a refusal leaves outdir as it was.
+    streme = find_tool("streme", meme_bin)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
-        str(find_tool("streme", meme_bin)),
+        str(streme),
         "--p",
         str(primary),
         "--n",
@@ -149,7 +174,19 @@ def run_streme(
     out = outdir / "streme.txt"
     out.unlink(missing_ok=True)
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    # STREME copies an offending input byte into its message verbatim ("unknown
+    # letter '\xc2'" for a "µ" in a sequence), so its output need not be UTF-8.
+    # A strict decode raised UnicodeDecodeError from inside subprocess.run: the
+    # complaint was lost and the cleanup below never ran. backslashreplace
+    # keeps the byte visible as itself.
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="backslashreplace",
+        check=False,
+    )
     if proc.returncode != 0:
         # For a bad sequence STREME has already truncated streme.txt to 0 bytes,
         # which reads as "no motifs found".
