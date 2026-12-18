@@ -12,7 +12,9 @@ Tests marked `xfail(strict=True)` reproduce a bug found by this audit. Each one
 first runs its positive control (the same path at a size or shape that works)
 and then asserts the behaviour the docstring promises, which the current code
 does not deliver. `strict=True` turns a fix into an XPASS failure, so the mark
-has to be removed with the fix.
+has to be removed with the fix. Three of the audit's five bugs were fixed on
+main while this file was in review (the two pandas-block miscounts and the
+launch-failure leak); their tests stay, unmarked, as regression guards.
 """
 
 from __future__ import annotations
@@ -229,16 +231,23 @@ class FakeChild:
     stderr_text: str
     returncode: int
     communicated: int = 0
+    waited: int = 0
+    killed: int = 0
+
+    @property
+    def reaped(self) -> bool:
+        return bool(self.communicated or self.waited)
 
     def communicate(self):
         self.communicated += 1
         return None, self.stderr_text
 
     def wait(self, timeout=None):
+        self.waited += 1
         return self.returncode
 
     def kill(self):
-        pass
+        self.killed += 1
 
     def terminate(self):
         pass
@@ -345,19 +354,15 @@ def test_parallel_scan_with_every_chunk_failing_bounds_each_stderr(
     assert not (out / "fimo.tsv").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo_parallel leaves already-launched children unreaped and their stdout files open when a later launch fails (EMFILE at large n_chunks)",
-)
 def test_a_launch_failure_at_large_n_chunks_reaps_the_children_already_started(
     tmp_path, monkeypatch, no_tools_elsewhere
 ):
     """Every chunk's output file and child are opened before any is waited on,
     so the descriptors in use grow with n_chunks. Past RLIMIT_NOFILE the next
-    `open()` raises EMFILE -- and the children already launched are never
-    waited and their output files never closed: the exact leak the collection
-    loop's comment says the source had and this code fixed.
+    `open()` raises EMFILE. Every child already launched must then be reaped
+    (communicated or waited, after a kill) and its output file closed. Found by
+    this audit as a leak (no child reaped, no file closed) and fixed on main by
+    `_stop`; seen to fail on the pre-fix fimo.py, pass after.
 
     The limit is lowered here to (descriptors open now + 24) so a 64-chunk scan
     reaches it; at the usual soft limit of 1024 a ~1000-chunk scan does.
@@ -398,8 +403,8 @@ def test_a_launch_failure_at_large_n_chunks_reaps_the_children_already_started(
     launched = fake.children
     assert 0 < len(launched) < 64
     try:
-        assert [c.communicated for c in launched] == [1] * len(launched), (
-            f"{len(launched)} launched children were never waited"
+        assert [c.reaped for c in launched] == [True] * len(launched), (
+            f"{sum(not c.reaped for c in launched)} launched children were never waited"
         )
         assert all(c.stdout_fh.closed for c in launched), "chunk outputs left open"
     finally:
@@ -490,18 +495,12 @@ def test_feature_matrix_from_a_200k_row_scan_is_exact(tmp_path):
     assert X[500].tolist() == [0.0] * 40
 
 
-@pytest.mark.filterwarnings("ignore::pandas.errors.DtypeWarning")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="build_feature_matrix silently zeroes hits for numeric-looking sequence names in a scan table longer than pandas' 65,536-row inference block",
-)
 def test_feature_matrix_keeps_numeric_looking_names_past_the_pandas_block(tmp_path):
-    """sequence_name is read without a dtype, so pandas infers it per block of
-    65,536 rows. A first block of names like "17" becomes int64; a later block
-    holding a name like "GX" stays str. `isin(idx)` against the caller's str
-    gene ids then drops every row of the int block -- each of those genes comes
-    back all-zero, no error, only a DtypeWarning.
+    """Read without a dtype, pandas infers sequence_name per block of 65,536
+    rows: a first block of names like "17" becomes int64, a later block holding
+    "GX" stays str, and `isin(idx)` against str gene ids dropped every row of
+    the int block (65,536 of 70,001 genes came back all-zero). Found by this
+    audit; fixed on main by reading the ID columns as text.
 
     Positive control: the same mix in a short table (one block) is exact.
     """
@@ -611,19 +610,14 @@ def _numeric_query_table(n_queries: int, targets_per_query: int) -> str:
     return TT_HEADER + "".join(rows)
 
 
-@pytest.mark.filterwarnings("ignore::pandas.errors.DtypeWarning")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count over-counts when a numeric-looking Query_ID straddles pandas' 65,536-row inference block (int in one block, str in the next)",
-)
 def test_match_count_over_a_long_table_counts_each_query_once(
     tmp_path, monkeypatch, no_tools_elsewhere
 ):
     """match_count runs TOMTOM at thresh 1.0 by design, so its table is every
-    query x target pair: 100 queries x 700 targets = 70,001 rows. read_tomtom
-    infers Query_ID per block; query "94" has rows on both sides of row 65,536
-    and comes back as int 94 and str "94", which `nunique()` counts twice.
+    query x target pair: 100 queries x 700 targets = 70,001 rows. Inferred per
+    block, query "94" (rows on both sides of row 65,536) came back as int 94
+    and str "94", and `nunique()` counted it twice (102, not 101). Found by this
+    audit; fixed on main by reading the ID columns as text.
 
     Positive control: 50 x 700 rows (one block) counts exactly 51.
     """
@@ -682,15 +676,25 @@ assert CLIPPED.endswith("FATAL: the actual reason") and len(CLIPPED) == 2000
 
 
 def _failing_run(argvs):
+    """A MEME tool that writes HUGE_STDERR and exits 1.
+
+    Like the real subprocess.run, it hands back str only when the caller asked
+    for text (`text=`, `encoding=`, `errors=` or `universal_newlines=`), bytes
+    otherwise: run_ame reads AME's output as bytes.
+    """
+
     def fake_run(cmd, **kwargs):
         argv = list(cmd)
         argvs.append(argv)
-        if kwargs.get("stdout") is not None and kwargs["stdout"] not in (
-            subprocess.DEVNULL,
-            subprocess.PIPE,
-        ):
-            kwargs["stdout"].write("partial output\n")
-        return subprocess.CompletedProcess(argv, 1, "", HUGE_STDERR)
+        text = any(
+            kwargs.get(k) for k in ("text", "encoding", "errors", "universal_newlines")
+        )
+        out = kwargs.get("stdout")
+        if out is not None and out not in (subprocess.DEVNULL, subprocess.PIPE):
+            out.write("partial output\n" if "b" not in out.mode else b"partial\n")
+        if text:
+            return subprocess.CompletedProcess(argv, 1, "", HUGE_STDERR)
+        return subprocess.CompletedProcess(argv, 1, b"", HUGE_STDERR.encode())
 
     return fake_run
 
