@@ -20,6 +20,7 @@ when it is not.
 from __future__ import annotations
 
 import random
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,33 @@ requires_enrichment = pytest.mark.usefixtures("_meme_enrichment")
 # Planted nowhere. The negative half of every enrichment assertion: a wrapper
 # that reported everything as significant would pass a planted-motif-only test.
 DECOY_MOTIF = "GATTACAG"
+
+
+# The keywords that put subprocess.run in text mode; any one of them truthy is
+# enough (Popen: `text_mode = encoding or errors or text or universal_newlines`).
+_TEXT_MODE_KWARGS = ("text", "universal_newlines", "encoding", "errors")
+
+
+def completed(args, returncode: int, stdout, stderr, kwargs: dict):
+    """`subprocess.CompletedProcess` as `subprocess.run(args, **kwargs)` returns it.
+
+    A fake's reply is written as text. The real call hands captured output back
+    as bytes unless it asked for text, so a fake that always answered `str`
+    agreed with every wrapper's call except one that read bytes: `run_ame` moved
+    to bytes and every fake that drove it raised AttributeError on `.decode`.
+    `None` (not captured) and `bytes` pass through unchanged.
+    `test_fakes.py` checks this against the real `subprocess.run`.
+    """
+    as_text = any(kwargs.get(k) for k in _TEXT_MODE_KWARGS)
+
+    def as_run_returns(value):
+        if value is None or as_text or isinstance(value, bytes):
+            return value
+        return value.encode()
+
+    return subprocess.CompletedProcess(
+        args, returncode, as_run_returns(stdout), as_run_returns(stderr)
+    )
 
 
 def _random_dna(n: int, rng: random.Random) -> str:
