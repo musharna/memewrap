@@ -1138,3 +1138,396 @@ def test_parallel_scan_says_out_loud_that_qvalues_are_absent(
         )
     df = pd.read_csv(merged, sep="\t", comment="#")
     assert df["q-value"].isna().all()
+
+
+# --------------------------------------------------------------------------
+# fimo.py correctness sweep (2026-12-15). Each test was run against the
+# unfixed module and seen to fail for the reason its docstring names.
+# --------------------------------------------------------------------------
+
+
+def test_an_oc_rerun_that_writes_no_table_does_not_return_the_earlier_runs(
+    tmp_path, fake_fimo
+):
+    """The "exited 0 but wrote no fimo.tsv" postcondition checked that the file
+    existed, not that THIS run wrote it. The work dir is fixed by out_tsv's
+    stem, so after one good run its fimo.tsv is still there, and a rerun whose
+    FIMO exits 0 without writing one returned the earlier run's hits as its
+    own. The first run is the positive control."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+    assert run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent).read_text() == (
+        REAL_FIMO_OC_ROWS
+    )
+
+    fake_fimo.oc_table = None
+    with pytest.raises(FimoError) as e:
+        run_fimo(fa, db, out, meme_bin=fake_fimo.exe.parent)
+    produced = tmp_path / ".hits_fimo_oc" / "fimo.tsv"
+    cmd = " ".join(fake_fimo.argvs[-1])
+    assert str(e.value) == f"fimo exited 0 but wrote no {produced}\n  command: {cmd}"
+    assert not out.exists()
+    assert not produced.exists()
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["oc", "text"])
+@pytest.mark.parametrize("victim", ["fasta", "motifs"])
+def test_an_out_tsv_that_is_an_input_is_refused_before_the_input_is_deleted(
+    tmp_path, fake_fimo, text, victim
+):
+    """run_fimo removes out_tsv before FIMO starts, and it takes three paths
+    positionally. `run_fimo(fa, "hits.tsv", "jaspar.meme")` -- out_tsv and
+    motifs swapped, with a hits.tsv from an earlier run -- passed both input
+    checks and then deleted the motif database. A symlinked directory reaches
+    the same entry by another name. The call is refused before anything on
+    disk changes. Positive controls: a separate out_tsv, and a symlink TO the
+    input as out_tsv -- removing the link leaves the input whole."""
+    fa, db = _scan_inputs(tmp_path)
+    target = {"fasta": fa, "motifs": db}[victim]
+    before = target.read_bytes()
+    (tmp_path / "linkdir").symlink_to(tmp_path, target_is_directory=True)
+    for out in (target, tmp_path / "linkdir" / target.name):
+        with pytest.raises(ValueError) as e:
+            run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent)
+        assert str(e.value) == (
+            f"out_tsv {out} is the {victim} input; run_fimo would delete it"
+        )
+        assert target.read_bytes() == before
+    assert fake_fimo.argvs == []
+
+    for out in (tmp_path / "hits.tsv", tmp_path / "alias"):
+        if out.name == "alias":
+            out.symlink_to(target)
+        assert run_fimo(fa, db, out, text=text, meme_bin=fake_fimo.exe.parent) == out
+        assert target.read_bytes() == before
+        assert not out.is_symlink()
+
+
+def test_a_text_run_that_cannot_start_fimo_leaves_no_part_file(tmp_path):
+    """`--text` streams into `.<name>.part` and removed it only on a non-zero
+    exit. When FIMO never ran -- an executable `fimo` the kernel cannot load
+    (ENOEXEC, a truncated or wrong-architecture download), a Ctrl-C mid-scan --
+    subprocess.run raised instead of returning, and the empty .part stayed
+    beside out_tsv. Real exec, no mock: the kernel refuses the file. The
+    exception reaches the caller unchanged; the positive control is a fimo
+    that runs."""
+    fa, db = _scan_inputs(tmp_path)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "fimo"
+    exe.write_bytes(b"\x7fELF not really\n")
+    exe.chmod(0o755)
+    out = tmp_path / "hits.tsv"
+    with pytest.raises(OSError) as e:
+        run_fimo(fa, db, out, text=True, meme_bin=bindir)
+    assert e.value.errno == 8  # ENOEXEC
+    assert sorted(os.listdir(tmp_path)) == ["bin", "planted.meme", "two.fa"]
+
+    exe.write_text(f"#!/bin/sh\nprintf '{REAL_FIMO_HEADER}'\n")
+    assert run_fimo(fa, db, out, text=True, meme_bin=bindir).read_text() == (
+        REAL_FIMO_HEADER
+    )
+    assert sorted(os.listdir(tmp_path)) == ["bin", "hits.tsv", "planted.meme", "two.fa"]
+
+
+def test_an_interrupted_text_run_leaves_no_part_file(tmp_path, fake_fimo, monkeypatch):
+    """The same, for an exception raised while FIMO runs: KeyboardInterrupt,
+    which subprocess.run re-raises after killing the child."""
+    fa, db = _scan_inputs(tmp_path)
+    out = tmp_path / "hits.tsv"
+
+    def interrupted(cmd, **kwargs):
+        fake_fimo.run(cmd, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent)
+    assert [n for n in os.listdir(tmp_path) if "hits" in n] == []
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.run", fake_fimo.run)
+    assert run_fimo(fa, db, out, text=True, meme_bin=fake_fimo.exe.parent) == out
+    assert [n for n in os.listdir(tmp_path) if "hits" in n] == ["hits.tsv"]
+
+
+@dataclass
+class HangingPopen:
+    """`subprocess.Popen` whose chunks are real processes that would run for a
+    minute: a chunk the wrapper abandons is still running when the test looks.
+    `raise_at` names a chunk whose launch raises instead; `interrupt_at` one
+    whose wait (communicate) raises KeyboardInterrupt once."""
+
+    raise_at: str | None = None
+    interrupt_at: str | None = None
+    procs: list[subprocess.Popen] = field(default_factory=list)
+    stdouts: list = field(default_factory=list)
+
+    def popen(self, cmd, **kwargs):
+        chunk = Path(cmd[-1]).name
+        if chunk == self.raise_at:
+            raise OSError(24, "Too many open files")
+        stub = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(60)"]
+        p = _REAL_POPEN(stub, **kwargs)
+        if chunk == self.interrupt_at:
+            real_communicate = p.communicate
+
+            def interrupted_once(*a, **k):
+                p.communicate = real_communicate
+                raise KeyboardInterrupt
+
+            p.communicate = interrupted_once
+        self.procs.append(p)
+        self.stdouts.append(kwargs["stdout"])
+        return p
+
+
+# kwargs, not instances: an instance built at import keeps its `procs` across
+# runs of the same test in one process (mutmut calls pytest.main repeatedly).
+@pytest.mark.parametrize(
+    "where",
+    [{"raise_at": "chunk_2.fa"}, {"interrupt_at": "chunk_0.fa"}],
+    ids=["launch-raises", "wait-interrupted"],
+)
+def test_a_parallel_scan_that_raises_leaves_no_fimo_running(
+    tmp_path, fake_popen, monkeypatch, where
+):
+    """Chunks are launched one by one and then waited for. An exception in
+    either loop -- Popen raising EMFILE on chunk 2 (a large n_chunks against
+    the open-file limit; seen for real, see the test below), or Ctrl-C while
+    waiting on chunk 0 -- propagated with every chunk already launched still
+    running, unwaited, its output file open. Each is now killed, reaped and
+    closed, and the exception reaches the caller unchanged. The positive
+    control is the same scan with FIMO answering."""
+    hang = HangingPopen(**where)
+    fa, db = _corpus(tmp_path, 4, carriers={0, 1, 2, 3})
+    out = tmp_path / "scan"
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", hang.popen)
+    expected = OSError if hang.raise_at else KeyboardInterrupt
+    with pytest.warns(UserWarning, match="q-value"), pytest.raises(expected):
+        run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    try:
+        assert len(hang.procs) == (2 if hang.raise_at else 4)
+        # returncode is set only by a wait; this test never waits on them.
+        assert [p.returncode for p in hang.procs] == [-9] * len(hang.procs)
+        assert all(fh.closed for fh in hang.stdouts)
+        assert all(p.stderr.closed for p in hang.procs)
+        assert not (out / "fimo.tsv").exists()
+    finally:
+        for p in hang.procs:
+            p.kill()
+            p.wait()
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", fake_popen.popen)
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    assert merged.read_text() == REAL_FIMO_HEADER + "".join(
+        _hit_row(i) for i in range(4)
+    )
+
+
+_EMFILE_PROBE = """
+import os, resource, sys, warnings
+from pathlib import Path
+from memewrap.fimo import run_fimo_parallel
+d = Path(sys.argv[1])
+resource.setrlimit(resource.RLIMIT_NOFILE, (48, 48))
+warnings.simplefilter("ignore")
+try:
+    run_fimo_parallel(d / "in.fa", d / "db.meme", d / "out", n_chunks=100,
+                      meme_bin=d / "bin")
+except OSError as e:
+    print(e.errno)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_NOFILE is POSIX")
+def test_a_real_fd_limit_mid_launch_leaves_no_fimo_running(tmp_path):
+    """No mock: a real Popen runs out of file descriptors part-way through 100
+    chunks, in a child Python whose limit is 48. Each `fimo` launched before
+    that records its PID and sleeps. Before the fix the child printed 24
+    (EMFILE) with every one of those still running."""
+    import signal
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    exe = bindir / "fimo"
+    exe.write_text(f"#!/bin/sh\necho $$ >> {tmp_path / 'pids'}\nexec sleep 60\n")
+    exe.chmod(0o755)
+    (tmp_path / "in.fa").write_text("".join(f">s{i}\nACGT\n" for i in range(100)))
+    (tmp_path / "db.meme").write_text("MEME version 4\n")
+    env = {**os.environ, "PYTHONPATH": str(Path(fimo_module.__file__).parents[1])}
+    # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, it makes
+    # every trampoline in this child look up a mutmut config the child cannot
+    # find, so the scan raised FileNotFoundError (errno None) before any launch.
+    # Hits recorded in a child never reach mutmut anyway: run the original code.
+    if env.get("MUTANT_UNDER_TEST") == "stats":
+        env["MUTANT_UNDER_TEST"] = ""
+    proc = _REAL_RUN(
+        [sys.executable, "-c", _EMFILE_PROBE, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    # A chunk killed before its shell ran `echo` records nothing.
+    pid_file = tmp_path / "pids"
+    pids = [int(p) for p in pid_file.read_text().split()] if pid_file.exists() else []
+    alive = []
+    for pid in pids:
+        try:
+            os.kill(pid, 0)
+            alive.append(pid)
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    assert proc.stdout == "24\n", proc.stderr
+    assert len(pids) < 100, "the limit was never reached"
+    assert alive == []
+
+
+# chunk_1 writes FIMO's stderr volume for a ~4,000-motif database (70 bytes a
+# motif, measured on 5.5.9), then says it finished. chunk_0 exits 0 once it
+# sees that, or 3 after LIVENESS_S -- a bound on a hang, not a speed budget:
+# unblocked, chunk_1 needs milliseconds.
+LIVENESS_S = 60
+_LOUD = (
+    "import sys; sys.stderr.write('Using motif +MA0001.1 of width 10.\\n' * 7500); "
+    "open(sys.argv[1], 'w').close()"
+)
+_WAITS = (
+    "import os, sys, time\n"
+    "t = time.monotonic() + float(sys.argv[2])\n"
+    "while not os.path.exists(sys.argv[1]):\n"
+    "    if time.monotonic() > t: sys.stderr.write('chunk_1 never finished'); sys.exit(3)\n"
+    "    time.sleep(0.01)\n"
+)
+
+
+def test_a_chunk_with_a_lot_to_say_on_stderr_does_not_wait_for_the_chunks_before_it(
+    tmp_path, fake_popen, monkeypatch
+):
+    """Each chunk's stderr was a pipe, drained only when the collection loop
+    reached that chunk. FIMO writes ~70 bytes of stderr per motif AS IT SCANS,
+    so past ~900 motifs a chunk fills the 64 KiB pipe and blocks mid-scan
+    until every chunk before it has finished: with 3,000 motifs, chunks 1-3
+    sat in pipe_write and 4 "parallel" processes took 73 s against 91 s for
+    one (real FIMO 5.5.9). Here chunk_0 can only finish after chunk_1 has;
+    the positive control is the stderr of a failed chunk, still reported."""
+    fa, db = _corpus(tmp_path, 2, carriers={0, 1})
+    out = tmp_path / "scan"
+    done = tmp_path / "chunk_1.done"
+
+    def popen(cmd, **kwargs):
+        chunk = Path(cmd[-1]).name
+        script, args = {
+            "chunk_0.fa": (_WAITS, [str(done), str(LIVENESS_S)]),
+            "chunk_1.fa": (_LOUD, [str(done)]),
+        }[chunk]
+        return _REAL_POPEN([sys.executable, "-I", "-S", "-c", script, *args], **kwargs)
+
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", popen)
+    with pytest.warns(UserWarning, match="q-value"):
+        merged = run_fimo_parallel(
+            fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent
+        )
+    assert merged.read_text() == ""
+
+    # The stderr of a chunk that fails still reaches the message, its end kept.
+    monkeypatch.setattr("memewrap.fimo.subprocess.Popen", fake_popen.popen)
+    fake_popen.fail = {"chunk_1.fa": ("x" * 100_000 + "FATAL: tail", 1)}
+    with pytest.warns(UserWarning, match="q-value"), pytest.raises(FimoError) as e:
+        run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent)
+    tail = ("x" * 400 + "FATAL: tail")[-400:]
+    assert str(e.value) == f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {tail}"
+
+
+def test_a_gene_or_motif_listed_twice_gets_its_scores_in_every_position(tmp_path):
+    """Rows and columns follow gene_ids / motif_ids exactly, so a label vector
+    built alongside them lines up. A repeated ID kept only its LAST position
+    (a dict of id -> index), so every earlier copy read as "no hit" beside a
+    copy that had one. Unrepeated IDs are the positive control."""
+    tsv = tmp_path / "hits.tsv"
+    tsv.write_text(HEADER + _row("M1", "g1", 5) + _row("M2", "g2", 7))
+    X = build_feature_matrix(tsv, ["g1", "g2", "g1"], ["M1", "M2", "M1"])
+    assert X.tolist() == [[5.0, 0.0, 5.0], [0.0, 7.0, 0.0], [5.0, 0.0, 5.0]]
+    assert build_feature_matrix(tsv, ["g1", "g2"], ["M1", "M2"]).tolist() == [
+        [5.0, 0.0],
+        [0.0, 7.0],
+    ]
+
+
+# The strings pandas.read_csv turns into NaN by default (pandas 2.x), every
+# one a legal FASTA name and MEME motif id that FIMO prints back as written.
+PANDAS_NA_STRINGS = [
+    "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND",
+    "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+]  # fmt: skip
+
+
+def test_ids_that_pandas_reads_as_missing_keep_their_hits(tmp_path):
+    """read_csv's default na_values turned a sequence or motif named NA, None,
+    null, ... into NaN, which matches no id, so every hit on it was dropped and
+    its row or column read as "no hit". Ordinary names in the same table are
+    the positive control; the integer/zero-padded id question is separate and
+    untouched (an owner decision)."""
+    tsv = tmp_path / "hits.tsv"
+    rows = [_row("M1", name, 3) for name in PANDAS_NA_STRINGS]
+    rows += [_row(name, "g1", 4) for name in PANDAS_NA_STRINGS]
+    tsv.write_text(HEADER + _row("M1", "g1", 9) + "".join(rows))
+    X = build_feature_matrix(
+        tsv, ["g1", *PANDAS_NA_STRINGS], ["M1", *PANDAS_NA_STRINGS]
+    )
+    n = len(PANDAS_NA_STRINGS)
+    assert X[0].tolist() == [9.0] + [4.0] * n
+    assert X[1:, 0].tolist() == [3.0] * n
+    assert not X[1:, 1:].any()
+
+
+def test_a_raw_oc_fimo_tsv_with_its_comment_trailer_still_reads(tmp_path):
+    """The NaN fix must not change how a table is read otherwise: FIMO's own
+    fimo.tsv, trailer comments and all, gives the same matrix as run_fimo's
+    stripped copy."""
+    raw, stripped = tmp_path / "raw.tsv", tmp_path / "stripped.tsv"
+    raw.write_text(REAL_FIMO_OC_TSV)
+    stripped.write_text(REAL_FIMO_OC_ROWS)
+    for t in (raw, stripped):
+        X = build_feature_matrix(t, ["s1", "s2", "s3"], ["PLANTED1"])
+        assert X.tolist() == [[16.0], [16.0], [0.0]]
+
+
+@requires_meme
+@pytest.mark.meme
+def test_real_fimo_prints_na_like_names_and_the_matrix_keeps_them(tmp_path):
+    """FIMO 5.5.9 writes a sequence named NA and a motif named null back
+    verbatim; the matrix built from its real output has their hits."""
+    from conftest import _motif_block
+
+    db = tmp_path / "na.meme"
+    db.write_text(
+        "MEME version 4\n\nALPHABET= ACGT\n\nstrands: + -\n\n"
+        "Background letter frequencies\nA 0.25 C 0.25 G 0.25 T 0.25\n\n"
+        + _motif_block("PLANTED1", "planted", PLANTED_MOTIF)
+        + _motif_block("null", "nullalt", PLANTED_MOTIF)
+    )
+    fa = tmp_path / "na.fa"
+    fa.write_text("".join(f">{n}\nAAAA{PLANTED_MOTIF}GGGG\n" for n in ("s1", "NA")))
+    for t in (
+        run_fimo(fa, db, tmp_path / "oc.tsv", thresh="1e-3"),
+        run_fimo(fa, db, tmp_path / "text.tsv", thresh="1e-3", text=True),
+    ):
+        assert "\tNA\t" in t.read_text() and t.read_text().count("null\t") == 2
+        X = build_feature_matrix(t, ["s1", "NA"], ["PLANTED1", "null"])
+        assert X.tolist() == [[16.0, 16.0], [16.0, 16.0]], t
+
+
+def test_na_like_names_and_integer_looking_ids_both_match_as_text(tmp_path):
+    """Main's 098aff8 settled the integer-id question: ids are compared as
+    text, `str(id)` against the name FIMO printed. With "NA" sharing a column
+    with "007" and "1", "NA" matches "NA", "007" only "007" (not 7), and "1"
+    both 1 and "1" -- and the repeated-id fix fills each copy."""
+    tsv = tmp_path / "hits.tsv"
+    tsv.write_text(
+        HEADER + _row("M1", "007", 2) + _row("M1", "1", 3) + _row("M1", "NA", 4)
+    )
+    X = build_feature_matrix(tsv, [7, 1, "007", "1", "NA"], ["M1"])
+    assert X[:, 0].tolist() == [0.0, 3.0, 2.0, 3.0, 4.0]

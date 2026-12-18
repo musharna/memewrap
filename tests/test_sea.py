@@ -9,12 +9,17 @@ or a wrapper that lost the control set, tends to break only one of them.
 
 from __future__ import annotations
 
+import math
+import os
 import subprocess
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from conftest import requires_enrichment, write_fasta
 from memewrap import MemeToolNotFound, SeaError, read_sea, run_sea
@@ -117,10 +122,21 @@ def test_a_table_missing_a_declared_column_is_refused_by_name(tmp_path):
 # stdlib's behaviour, not a model of it.
 
 _REAL_RUN = subprocess.run
+# The reply travels as files of BYTES, not as argv strings: SEA copies motif
+# names and file paths into its output byte for byte, and those bytes need not
+# be UTF-8 -- which argv cannot carry. A negative status is a signal, as
+# subprocess reports one.
 _REPLAY = (
-    "import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
-    "sys.exit(int(sys.argv[3]))"
+    "import os, sys; out, err, rc = sys.argv[1:]; "
+    "sys.stdout.buffer.write(open(out, 'rb').read()); sys.stdout.flush(); "
+    "sys.stderr.buffer.write(open(err, 'rb').read()); sys.stderr.flush(); "
+    "rc = int(rc); os.kill(os.getpid(), -rc) if rc < 0 else sys.exit(rc)"
 )
+
+
+def _as_bytes(reply: str | bytes) -> bytes:
+    return reply if isinstance(reply, bytes) else reply.encode("utf-8")
+
 
 # SEA 5.5.9's whole stderr, exit status 1, for `sea --text ... --m <a FASTA>`.
 REAL_SEA_STDERR_NOT_A_MOTIF_FILE = (
@@ -139,11 +155,11 @@ class FakeSea:
         self.exe = str(self.bin_dir / "sea")
         self.argvs: list[list[str]] = []
         # The reply. Default: `sea --text` succeeding on the fixture corpus.
-        self.stdout = REAL_SEA_TSV
-        self.stderr = ""
+        self.stdout: str | bytes = REAL_SEA_TSV
+        self.stderr: str | bytes = ""
         self.returncode = 0
         # What `sea --oc DIR` leaves as DIR/sea.tsv; None leaves nothing.
-        self.oc_table: str | None = None
+        self.oc_table: str | bytes | None = None
 
     def __call__(self, cmd, **kwargs):
         self.argvs.append(list(cmd))
@@ -153,9 +169,12 @@ class FakeSea:
             assert oc_dir.is_relative_to(self.tmp_path), (
                 f"--oc {oc_dir} escapes the test"
             )
-            (oc_dir / "sea.tsv").write_text(self.oc_table)
+            (oc_dir / "sea.tsv").write_bytes(_as_bytes(self.oc_table))
+        out, err = self.tmp_path / "reply.out", self.tmp_path / "reply.err"
+        out.write_bytes(_as_bytes(self.stdout))
+        err.write_bytes(_as_bytes(self.stderr))
         reply = [sys.executable, "-I", "-c", _REPLAY]
-        reply += [self.stdout, self.stderr, str(self.returncode)]
+        reply += [str(out), str(err), str(self.returncode)]
         return _REAL_RUN(reply, **kwargs)
 
 
@@ -219,8 +238,24 @@ def test_an_unknown_threshold_statistic_is_refused(tmp_path, motif_db, fake_sea)
             {"thresh": 1, "threshold_on": "pvalue"},
             ["--thresh", "1", "--pvalue"],
         ),
+        # NaN fails every comparison, so it passed both range checks. SEA 5.5.9
+        # takes `--thresh nan` as no threshold at all: it reports every motif,
+        # the decoy at q = 0.99 included, and exits 0.
+        ({"thresh": float("nan")}, {"thresh": 10}, ["--thresh", "10"]),
+        (
+            {"thresh": float("nan"), "threshold_on": "qvalue"},
+            {"thresh": 0.05, "threshold_on": "qvalue"},
+            ["--thresh", "0.05", "--qvalue"],
+        ),
     ],
-    ids=["zero", "negative", "qvalue-above-1", "pvalue-above-1"],
+    ids=[
+        "zero",
+        "negative",
+        "qvalue-above-1",
+        "pvalue-above-1",
+        "nan",
+        "nan-qvalue",
+    ],
 )
 def test_an_out_of_range_threshold_is_refused_before_launching(
     tmp_path, motif_db, fake_sea, refused, legal, sent
@@ -318,6 +353,30 @@ def test_every_option_reaches_the_command_line(
     assert tsv.read_text() == REAL_SEA_TSV, "SEA's own table was overwritten"
 
 
+@pytest.mark.parametrize("extra", ["--noseqs", b"--noseqs"], ids=["str", "bytes"])
+def test_extra_given_as_one_string_is_refused_not_split_into_characters(
+    tmp_path, motif_db, fake_sea, extra
+):
+    """`list("--noseqs")` is eight one-character arguments, and SEA 5.5.9
+    ignores stray positional arguments and exits 0: the flag was dropped and
+    the run looked fine (see test_sea_ignores_stray_positional_arguments)."""
+    p, c = _tiny(tmp_path)
+    out, kw = tmp_path / "o", {"control": c, "meme_bin": fake_sea.bin_dir}
+    with pytest.raises(TypeError, match="extra") as e:
+        run_sea(p, motif_db, out, extra=extra, **kw)
+    assert "a list of arguments" in str(e.value)
+    assert fake_sea.argvs == [], "SEA was launched before the refusal"
+    # Positive control: any sequence of strings reaches the command line whole.
+    base = [fake_sea.exe, "--text", "--p", str(p), "--n", str(c), "--m", str(motif_db)]
+    for legal in (["--noseqs"], ("--noseqs",)):
+        run_sea(p, motif_db, out, extra=legal, **kw)
+        assert fake_sea.argvs[-1] == [*base, "--noseqs"]
+    # ... and an empty one, or None, adds nothing, as before.
+    for nothing in ("", b"", [], None):
+        run_sea(p, motif_db, out, extra=nothing, **kw)
+        assert fake_sea.argvs[-1] == base
+
+
 def test_a_nonzero_exit_is_sea_error_carrying_seas_complaint_and_no_table(
     tmp_path, motif_db, fake_sea
 ):
@@ -407,6 +466,219 @@ def test_only_the_last_2000_characters_of_stderr_are_carried(
         f"  command: {fake_sea.exe} --text --p {p} --n {c} --m {motif_db}\n"
         f"  stderr: {kept}"
     )
+
+
+# What SEA 5.5.9 prints for a motif file at `lat\xb5/db.meme` (a Linux path is
+# bytes, and this one is latin-1 'µ'), and for a motif whose alt ID is latin-1
+# `Sox\xb5`: both copied byte for byte, neither one UTF-8.
+LATIN1_PATH_STDERR = b"# Loading motifs from file 'lat\xb5/db.meme'\n"
+LATIN1_ALT_ID_TABLE = _as_bytes(REAL_SEA_TSV).replace(
+    b"\talt_PLANTED1\t", b"\tSox\xb5\t"
+)
+
+
+def test_sea_output_that_is_not_utf8_is_kept_not_raised(tmp_path, motif_db, fake_sea):
+    """SEA's stdout and stderr are bytes, and it copies motif names and paths
+    into both unchanged. run_sea decoded them as the locale's text, strictly,
+    so one latin-1 byte in a motif name or a path raised UnicodeDecodeError
+    from a run SEA had completed -- having written no table -- and from a run
+    that failed, in place of SeaError and SEA's complaint."""
+    assert b"\xb5" in LATIN1_ALT_ID_TABLE  # the fixture edit took
+    p, c = _tiny(tmp_path)
+    out = tmp_path / "out"
+    kw = {"control": c, "meme_bin": fake_sea.bin_dir}
+    # Positive control: a UTF-8 reply is the table, byte for byte.
+    assert run_sea(p, motif_db, out, **kw).read_bytes() == _as_bytes(REAL_SEA_TSV)
+
+    fake_sea.stdout, fake_sea.stderr = LATIN1_ALT_ID_TABLE, LATIN1_PATH_STDERR
+    tsv = run_sea(p, motif_db, out, **kw)
+    assert tsv.read_bytes() == LATIN1_ALT_ID_TABLE, "SEA's table was not kept as-is"
+    # `--oc`: SEA writes that table itself, and run_sea's check reads it.
+    fake_sea.stdout, fake_sea.oc_table = b"", LATIN1_ALT_ID_TABLE
+    assert run_sea(p, motif_db, out, text=False, **kw) == tsv
+    assert tsv.read_bytes() == LATIN1_ALT_ID_TABLE
+
+    fake_sea.oc_table, fake_sea.returncode = None, 1
+    fake_sea.stderr = (
+        LATIN1_PATH_STDERR + b"FATAL: No alphabet found in motif file(s).\n"
+    )
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, **kw)
+    assert str(e.value) == (
+        "sea exited 1\n"
+        f"  command: {fake_sea.exe} --text --p {p} --n {c} --m {motif_db}\n"
+        # The byte SEA echoed, spelled out rather than lost.
+        "  stderr: # Loading motifs from file 'lat\\xb5/db.meme'\n"
+        "FATAL: No alphabet found in motif file(s)."
+    )
+    assert not tsv.exists()
+
+
+# --------------------------------------------------------------------------
+# Properties (hypothesis) -- no binary needed
+# --------------------------------------------------------------------------
+#
+# tests/test_properties.py holds the package-wide properties: read_sea's round
+# trip of awkward names, and run_sea's "a table or SeaError, never a stale
+# one" over every exit. These two are run_sea's own: the whole command line as
+# a function of its arguments, and SEA's output as arbitrary bytes.
+
+PROPS = settings(
+    max_examples=200,
+    derandomize=True,
+    database=None,
+    deadline=None,
+    # Each example makes its own output directory; the fixtures it shares
+    # (inputs, the fake's bin directory) are read-only to run_sea.
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+
+
+def _legal(thresh, threshold_on) -> bool:
+    """The documented rule, written independently of run_sea's: a threshold is
+    positive, and only an E-value threshold may exceed 1."""
+    if thresh is None:
+        return True
+    if math.isnan(thresh) or thresh <= 0:
+        return False
+    return threshold_on == "evalue" or thresh <= 1
+
+
+class _RecordArgv:
+    """subprocess.run answering at once, as SEA succeeding: a process per
+    example would make a 200-example search slow. FakeSea, above, replays
+    through a real process, and the real-execution tests check the argv."""
+
+    def __init__(self) -> None:
+        self.argvs: list[list[str]] = []
+
+    def __call__(self, cmd, **kwargs):
+        self.argvs.append(list(cmd))
+        if "--oc" in cmd:
+            (Path(cmd[cmd.index("--oc") + 1]) / "sea.tsv").write_text(REAL_SEA_TSV)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, REAL_SEA_TSV, "")
+
+
+def _after(argv: list[str], flag: str) -> list[str]:
+    return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
+
+
+_EXTRA_ARG = st.text(
+    st.characters(min_codepoint=33, max_codepoint=126), min_size=1, max_size=6
+)
+
+
+@PROPS
+@given(
+    with_control=st.booleans(),
+    thresh=st.one_of(
+        st.none(),
+        st.floats(allow_nan=True, allow_infinity=True),
+        # Edges a draw can miss: NaN, which fails every comparison,
+        # the infinities, the smallest subnormal, 1 and the float after it.
+        st.sampled_from(
+            [math.nan, math.inf, -math.inf, 5e-324, 1.0, math.nextafter(1.0, 2.0), -0.0]
+        ),
+    ),
+    threshold_on=st.sampled_from(["evalue", "qvalue", "pvalue"]),
+    order=st.one_of(st.none(), st.integers(0, 5)),
+    seed=st.one_of(st.none(), st.integers(0, 2**31 - 1)),
+    text=st.booleans(),
+    picks=st.lists(st.integers(0, 1), min_size=1, max_size=4),
+    extra=st.one_of(st.none(), st.lists(_EXTRA_ARG, max_size=4)),
+)
+def test_the_command_line_is_exactly_what_was_asked_for(
+    tmp_path,
+    motif_db,
+    enrichment_db,
+    fake_sea,
+    monkeypatch,
+    with_control,
+    thresh,
+    threshold_on,
+    order,
+    seed,
+    text,
+    picks,
+    extra,
+):
+    """One output mode; each input after its flag, the motif files in the
+    order given (a duplicate stays one -- see the PR's owner-decision note);
+    each option present iff passed, carrying its value; the statistic's flag
+    iff it is not the default; `extra` as the verbatim tail; and nothing else.
+    A threshold the documented rule refuses -- NaN, zero, negative, a q- or
+    p-value above 1 -- raises ValueError and launches nothing."""
+    rec = _RecordArgv()
+    monkeypatch.setattr("memewrap.sea.subprocess.run", rec)
+    p, c = _tiny(tmp_path)
+    control = c if with_control else None
+    motifs = [(motif_db, enrichment_db)[i] for i in picks]
+    out = Path(tempfile.mkdtemp(dir=tmp_path)) / "out"
+    kw = dict(control=control, thresh=thresh, threshold_on=threshold_on)
+    kw |= dict(order=order, seed=seed, text=text, extra=extra)
+    if not _legal(thresh, threshold_on):
+        with pytest.raises(ValueError, match="thresh"):
+            run_sea(p, motifs, out, meme_bin=fake_sea.bin_dir, **kw)
+        assert rec.argvs == [] and not out.exists()
+        return
+
+    assert run_sea(p, motifs, out, meme_bin=fake_sea.bin_dir, **kw) == out / "sea.tsv"
+    [argv] = rec.argvs
+    assert argv[0] == fake_sea.exe
+    assert ("--text" in argv) is text
+    assert _after(argv, "--oc") == ([] if text else [str(out)])
+    assert _after(argv, "--p") == [str(p)]
+    assert _after(argv, "--n") == ([] if control is None else [str(c)])
+    assert _after(argv, "--m") == [str(m) for m in motifs]
+    sent = _after(argv, "--thresh")
+    assert sent == ([] if thresh is None else [str(thresh)])
+    assert [float(t) for t in sent] == ([] if thresh is None else [thresh])
+    assert ("--qvalue" in argv) is (threshold_on == "qvalue")
+    assert ("--pvalue" in argv) is (threshold_on == "pvalue")
+    assert _after(argv, "--order") == ([] if order is None else [str(order)])
+    assert _after(argv, "--seed") == ([] if seed is None else [str(seed)])
+    tail = extra or []
+    assert argv[len(argv) - len(tail) :] == tail
+    size = [1, 1 if text else 2, 2, 0 if control is None else 2, 2 * len(motifs)]
+    size += [0 if thresh is None else 2, 0 if threshold_on == "evalue" else 1]
+    size += [0 if order is None else 2, 0 if seed is None else 2, len(tail)]
+    assert len(argv) == sum(size), f"unaccounted arguments in {argv}"
+
+
+# SEA writes no carriage returns, and run_sea reads its output in text mode,
+# which folds them into newlines: outside what is claimed here.
+_SEA_BYTES = st.binary(max_size=60).map(lambda b: b.replace(b"\r", b""))
+
+
+@PROPS
+@given(
+    returncode=st.sampled_from([0, 0, 0, 1, 2, -9]),
+    head=st.sampled_from([b"RANK\t", b"", b"rank\t", b"\nRANK\t"]),
+    body=_SEA_BYTES,
+    stderr=_SEA_BYTES,
+)
+def test_any_bytes_sea_prints_come_back_as_its_table_or_as_sea_error(
+    tmp_path, motif_db, fake_sea, returncode, head, body, stderr
+):
+    """Whatever bytes SEA prints, UTF-8 or not, through a real process:
+    run_sea returns iff SEA exited 0 with a table on stdout, and sea.tsv is
+    then those bytes exactly; otherwise it raises SeaError -- never a decoding
+    error -- quoting SEA's stderr with each byte that is not UTF-8 spelled out,
+    and leaves no sea.tsv."""
+    p, c = _tiny(tmp_path)
+    out = Path(tempfile.mkdtemp(dir=tmp_path))
+    stdout = head + body
+    fake_sea.stdout, fake_sea.stderr, fake_sea.returncode = stdout, stderr, returncode
+    kw = {"control": c, "meme_bin": fake_sea.bin_dir}
+    if returncode == 0 and head == b"RANK\t":
+        assert run_sea(p, motif_db, out, **kw).read_bytes() == stdout
+        return
+    with pytest.raises(SeaError) as e:
+        run_sea(p, motif_db, out, **kw)
+    quoted = stderr.decode("utf-8", "backslashreplace").strip()[-2000:]
+    assert str(e.value).endswith(f"  stderr: {quoted}")
+    assert not (out / "sea.tsv").exists()
 
 
 # --------------------------------------------------------------------------
@@ -555,6 +827,48 @@ def test_sea_accepts_every_option_run_sea_sends(
     # decoy (q ~ 0.99).
     assert sorted(df["DB"]) == sorted([str(motif_db), str(enrichment_db)])
     assert list(df["ID"]) == ["PLANTED1", "PLANTED1"]
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_motif_path_that_is_not_utf8_reaches_sea_and_its_table_comes_back(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """The mocked replies above, checked against the binary: SEA echoes the
+    motif path into stderr and into the table's DB column as the bytes it was
+    given. The run succeeds, so run_sea returns its table."""
+    good = run_sea(primary_fasta, enrichment_db, tmp_path / "a", control=control_fasta)
+    assert good.read_bytes().startswith(b"RANK\t")  # positive control
+
+    db = tmp_path / os.fsdecode(b"lat\xb5") / "db.meme"
+    db.parent.mkdir()
+    db.write_bytes(enrichment_db.read_bytes())
+    tsv = run_sea(primary_fasta, db, tmp_path / "b", control=control_fasta)
+    rows = tsv.read_bytes().splitlines()
+    assert rows[0] == good.read_bytes().splitlines()[0]
+    assert rows[1].split(b"\t")[1:3] == [os.fsencode(db), b"PLANTED1"]
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_sea_ignores_stray_positional_arguments(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """Why run_sea refuses `extra` as one string: what `list(extra)` made of
+    one reaches SEA as single characters, which it accepts and ignores. If this
+    starts failing, SEA has begun to reject them, and the refusal is merely
+    early rather than the only thing standing between a typo and a result."""
+    plain = run_sea(primary_fasta, enrichment_db, tmp_path / "a", control=control_fasta)
+    stray = run_sea(
+        primary_fasta,
+        enrichment_db,
+        tmp_path / "b",
+        control=control_fasta,
+        extra=list("--noseqs"),
+    )
+    # Same table; only the provenance line (the command) differs.
+    rows = [t.read_text().split("\n\n#")[0] for t in (plain, stray)]
+    assert rows[0] == rows[1] and rows[0].count("\n") == 2
 
 
 @requires_enrichment
