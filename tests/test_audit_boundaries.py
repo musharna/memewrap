@@ -13,14 +13,16 @@ matrix, the files left on disk.
 
 Tests marked `xfail(strict=True)` reproduce a real bug in the current code;
 each `reason` states it in one line. They are strict so that the fix turns them
-into failures that must be un-marked, not silent passes.
+into failures that must be un-marked, not silent passes. Seven bugs this audit
+first recorded that way were fixed on main before it merged; their tests stay
+here unmarked, as regression tests that were seen to fail on the unfixed code.
 """
 
 from __future__ import annotations
 
-import io
 import math
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -50,9 +52,6 @@ from memewrap.tools import (
     verify_tools,
 )
 
-# pytest.raises(...) that does not raise fails with this, not AssertionError.
-DID_NOT_RAISE = pytest.fail.Exception
-
 MEME_TOOLS = ("streme", "fimo", "tomtom", "sea", "ame")
 
 FIMO_HEADER = (
@@ -79,8 +78,8 @@ def _name_too_long_leaks() -> bool:
     """True where Path.is_file() raises ENAMETOOLONG instead of returning False.
 
     Pure stdlib, so it is safe at collection time. Before Python 3.14
-    pathlib ignored only ENOENT/ENOTDIR/EBADF/ELOOP; the bugs below that rest on
-    it exist only where this is True.
+    pathlib ignored only ENOENT/ENOTDIR/EBADF/ELOOP; the verify_meme_db bug
+    below that rests on it exists only where this is True.
     """
     try:
         Path(tempfile.gettempdir(), "a" * 300).is_file()
@@ -97,12 +96,29 @@ NAME_TOO_LONG_LEAKS = _name_too_long_leaks()
 # --------------------------------------------------------------------------
 
 
+# The child each fake MEME call really runs: it prints the scripted stdout and
+# stderr as bytes and exits with the scripted status. Spawned through the REAL
+# subprocess.run / Popen with the caller's own keyword arguments, so text=,
+# encoding=, errors=, capture_output= and stdout=<file> keep their real meaning:
+# a wrapper that switches between str and bytes gets what the binary would give.
+_STUB = (
+    "import sys;"
+    "sys.stdout.buffer.write(sys.argv[1].encode());"
+    "sys.stderr.buffer.write(sys.argv[2].encode());"
+    "sys.exit(int(sys.argv[3]))"
+)
+_STUB_PREFIX = [sys.executable, "-I", "-S", "-c", _STUB]
+_REAL_RUN = subprocess.run
+_REAL_POPEN = subprocess.Popen
+
+
 class FakeMeme:
     """Stands in for every MEME binary at `subprocess.run` / `subprocess.Popen`.
 
     `outputs` maps a tool name to what that tool "does": a dict with optional
-    `stdout`, `stderr`, `returncode`, and `files` ({name: text} written into the
-    run's -oc/--oc directory). Every argv is recorded.
+    `stdout` (a str, or a callable of the argv), `stderr`, `returncode`, and
+    `files` ({name: text} written into the run's -oc/--oc directory). Every
+    argv is recorded, then a stub child with that behaviour is run for real.
     """
 
     def __init__(self, bindir: Path):
@@ -113,50 +129,30 @@ class FakeMeme:
     def exe(self, tool: str) -> str:
         return str(self.bindir / tool)
 
-    def _behaviour(self, argv: list[str]) -> dict:
-        return self.outputs.get(Path(argv[0]).name, {})
-
-    def _write_oc_files(self, argv: list[str], b: dict) -> None:
+    def _stub_for(self, cmd) -> list[str]:
+        argv = [str(a) for a in cmd]
+        self.argvs.append(argv)
+        b = self.outputs.get(Path(argv[0]).name, {})
         for flag in ("--oc", "-oc"):
             if flag in argv and b.get("files"):
                 oc = Path(argv[argv.index(flag) + 1])
                 oc.mkdir(parents=True, exist_ok=True)
                 for name, text in b["files"].items():
                     (oc / name).write_text(text)
-
-    def run(self, cmd, **kwargs):
-        argv = [str(a) for a in cmd]
-        self.argvs.append(argv)
-        b = self._behaviour(argv)
-        self._write_oc_files(argv, b)
-        stdout = b.get("stdout", "")
-        sink = kwargs.get("stdout")
-        if isinstance(sink, io.IOBase):
-            sink.write(stdout)  # run_fimo(text=True) streams into a file
-            stdout = None
-        return subprocess.CompletedProcess(
-            argv, b.get("returncode", 0), stdout, b.get("stderr", "")
-        )
-
-    def popen(self, cmd, **kwargs):
-        argv = [str(a) for a in cmd]
-        self.argvs.append(argv)
-        return _FakePopen(argv, self._behaviour(argv), kwargs.get("stdout"))
-
-
-class _FakePopen:
-    def __init__(self, argv, b, sink):
-        self.args = argv
         out = b.get("stdout", "")
         if callable(out):
             out = out(argv)
-        if sink is not None:
-            sink.write(out)
-        self.returncode = b.get("returncode", 0)
-        self._stderr = b.get("stderr", "")
+        return [*_STUB_PREFIX, out, b.get("stderr", ""), str(b.get("returncode", 0))]
 
-    def communicate(self):
-        return None, self._stderr
+    def run(self, cmd, **kwargs):
+        return _REAL_RUN(self._stub_for(cmd), **kwargs)
+
+    def popen(self, cmd, **kwargs):
+        # The real subprocess.run looks Popen up in its module at call time, so
+        # the stub it launches arrives here too: pass that one straight through.
+        if list(cmd[: len(_STUB_PREFIX)]) == _STUB_PREFIX:
+            return _REAL_POPEN(cmd, **kwargs)
+        return _REAL_POPEN(self._stub_for(cmd), **kwargs)
 
 
 @pytest.fixture
@@ -242,7 +238,7 @@ def test_an_empty_meme_bin_environment_variable_falls_back_to_path(
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="tools.py:62 meme_bin='' becomes Path('.'), so find_tool runs ./streme "
+    reason="tools.py:61 meme_bin='' becomes Path('.'), so find_tool runs ./streme "
     "from the cwd before PATH, while MEME_BIN='' is treated as unset",
 )
 def test_an_empty_meme_bin_argument_falls_back_to_path_like_the_variable(
@@ -254,13 +250,6 @@ def test_an_empty_meme_bin_argument_falls_back_to_path_like_the_variable(
     assert find_tool("streme", meme_bin="") == on_path
 
 
-@pytest.mark.xfail(
-    NAME_TOO_LONG_LEAKS,
-    strict=True,
-    raises=OSError,
-    reason="tools.py:69 Path.is_file() raises ENAMETOOLONG on Python < 3.14, so "
-    "verify_tools (documented 'Does not raise') leaks OSError for a >255-byte name",
-)
 def test_verify_tools_reports_a_very_long_name_as_missing(meme):
     long_name = "x" * 300
     # positive control: a normal name resolves in the same call shape
@@ -308,12 +297,6 @@ def test_an_empty_file_exists_has_no_motifs_and_no_version(tmp_path):
     assert verify_meme_db(p2).ok is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=r"motifdb.py:28 '^MOTIF\s+\S' lets \s+ cross the newline, so a bare "
-    "'MOTIF' line with no identifier is counted as a motif",
-)
 def test_a_motif_line_without_an_identifier_is_not_counted(tmp_path):
     named = _db(tmp_path, "MEME version 4\n\nMOTIF M1\nletter-probability matrix:\n")
     assert verify_meme_db(named).n_motifs == 1  # positive control
@@ -321,12 +304,6 @@ def test_a_motif_line_without_an_identifier_is_not_counted(tmp_path):
     assert verify_meme_db(bare).n_motifs == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=r"motifdb.py:29 '^MEME version\s+(\S+)' crosses the newline, so a header "
-    "with no version number reports the next line's first word as the version",
-)
 def test_a_version_header_without_a_number_has_no_version(tmp_path):
     good = _db(tmp_path, "MEME version 5.5.9\n\nALPHABET= ACGT\n")
     assert verify_meme_db(good).meme_version == "5.5.9"  # positive control
@@ -338,7 +315,7 @@ def test_a_version_header_without_a_number_has_no_version(tmp_path):
     NAME_TOO_LONG_LEAKS,
     strict=True,
     raises=OSError,
-    reason="motifdb.py:72 Path.is_file() raises ENAMETOOLONG on Python < 3.14, so "
+    reason="motifdb.py:81 Path.is_file() raises ENAMETOOLONG on Python < 3.14, so "
     "verify_meme_db (documented 'Does not raise') leaks OSError for a long name",
 )
 def test_verify_meme_db_reports_a_very_long_path_as_absent(tmp_path):
@@ -525,12 +502,6 @@ def test_tomtom_failure_keeps_exactly_the_last_2000_characters_of_stderr(
     assert not (out / "tomtom.tsv").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="tomtom.py:349 'tomtom_thresh < q_thresh' is False for NaN, so "
-    "match_count(q_thresh=nan) silently returns 0 instead of raising",
-)
 def test_match_count_refuses_a_nan_threshold(tmp_path, meme):
     q, t = _motifs(tmp_path, "q.meme"), _motifs(tmp_path, "t.meme")
     _tomtom_ok(meme, _tt_row("Q1", "T1", "0.0001"))
@@ -556,7 +527,7 @@ def test_match_count_default_outdir_is_named_for_the_targets_parent(tmp_path, me
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="tomtom.py:360 default outdir keys only on target.parent.name, so "
+    reason="tomtom.py:206 default outdir keys only on target.parent.name, so "
     "targets nulls/null_0.meme and nulls/null_1.meme share one outdir and overwrite",
 )
 def test_match_count_default_outdir_differs_for_targets_in_one_directory(
@@ -688,12 +659,6 @@ def test_feature_matrix_of_header_only_and_empty_files_is_all_zero(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fimo.py:339 read_csv infers int64 for all-numeric sequence names, so "
-    "string gene_ids like '814630' or '007' never match and the row is all zero",
-)
 def test_feature_matrix_matches_numeric_looking_sequence_names(tmp_path):
     named = tmp_path / "named.tsv"
     named.write_text(FIMO_HEADER + _fimo_row("M1", "AT1G01010", 12.5))
@@ -846,12 +811,6 @@ def test_sea_threshold_edges_just_inside_the_range_reach_sea(tmp_path, meme):
     assert (out / "sea.tsv").read_text() == SEA_HEADER + SEA_ROW
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="sea.py:150 'thresh <= 0' and 'thresh > 1' are both False for NaN, so "
-    "run_sea(thresh=nan) launches SEA with '--thresh nan' instead of raising",
-)
 def test_sea_refuses_a_nan_threshold(tmp_path, meme):
     p, m = _fa(tmp_path), _motifs(tmp_path)
     meme.outputs["sea"] = {"stdout": SEA_HEADER}
@@ -955,12 +914,6 @@ def test_ame_with_no_motif_files_is_refused_and_creates_nothing(tmp_path, meme):
     assert run_ame(p, (m,), out, control=None, meme_bin=meme.bindir) == out / "ame.tsv"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="ame.py:404 writes AME's stdout to ame.tsv before checking it is a table, "
-    "so exit 0 with empty stdout raises AmeError yet leaves a 0-byte ame.tsv",
-)
 def test_ame_exit_zero_with_empty_stdout_raises_and_leaves_no_table(tmp_path, meme):
     p, m = _fa(tmp_path), _motifs(tmp_path)
     out = tmp_path / "ame"
@@ -979,8 +932,9 @@ def test_ame_exit_zero_with_empty_stdout_raises_and_leaves_no_table(tmp_path, me
 
 
 def test_pandas_reads_the_numeric_id_column_as_integers(tmp_path):
-    """Pins the pandas behaviour the build_feature_matrix xfail rests on, so a
-    pandas change that made it pass for an unrelated reason is visible here."""
+    """Pins the pandas inference that made build_feature_matrix return an
+    all-zero row for numeric-looking names (the bug its regression test above
+    was written against): while this holds, that test still has teeth."""
     tsv = tmp_path / "f.tsv"
     tsv.write_text(FIMO_HEADER + _fimo_row("M1", "007", 3.0))
     df = pd.read_csv(tsv, sep="\t", usecols=["motif_id", "sequence_name", "score"])
