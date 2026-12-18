@@ -21,8 +21,9 @@ What this file checks, and how:
   test_fimo.py and test_streme.py (copied, not imported: those files belong to
   their own modules' sweeps).
 
-Bugs found are kept as `xfail(strict=True)` tests at the bottom; each one's
-reason is the bug in one line.
+The tests at the bottom reproduce four bugs this audit found in fimo.py. They
+were strict xfails when written, seen failing on the old code for the reason
+each names; main has since fixed all four, so they now guard the fixes.
 """
 
 from __future__ import annotations
@@ -568,21 +569,16 @@ def test_under_warnings_as_errors_the_parallel_scan_stops_before_any_work(
 
 
 # --------------------------------------------------------------------------
-# Bugs: strict xfail until fixed
+# Regressions: bugs found by this audit, since fixed on main. Each test's
+# comment names the bug it failed on before the fix.
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_fimo_parallel (fimo.py:287-293) opens each chunk's stdout file before "
-        "Popen with no try/finally: a launch that raises leaks the file "
-        "(ResourceWarning: unclosed file .../fimo_0.txt)"
-    ),
-)
 def test_a_chunk_that_fails_to_launch_does_not_leak_its_stdout_file(
     tmp_path, meme_bin, fake_popen, monkeypatch
 ):
+    """Was: the chunk's stdout file was opened before Popen and nothing closed
+    it when Popen raised -- ResourceWarning: unclosed file .../fimo_0.txt."""
     fa, db = _four_seqs(tmp_path)
     out = tmp_path / "scan"
     # Positive control: the same scan with every launch succeeding is clean
@@ -612,17 +608,11 @@ def test_a_chunk_that_fails_to_launch_does_not_leak_its_stdout_file(
     assert _shown(rec) == [("UserWarning", NO_QVALUES_IN_TEXT_MODE)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_fimo_parallel (fimo.py:281-294) does not wait for or kill chunks "
-        "already launched when a later Popen raises: fimo keeps running, "
-        "unreaped, after the call has raised"
-    ),
-)
 def test_a_later_launch_failure_leaves_no_earlier_chunk_running(
     tmp_path, meme_bin, fake_popen
 ):
+    """Was: when a later Popen raised, chunks already launched were neither
+    waited on nor killed, so fimo kept running after the call had raised."""
     fa, db = _four_seqs(tmp_path)
     # Positive control: two launches that both succeed are both reaped.
     with recorded() as rec:
@@ -642,8 +632,8 @@ def test_a_later_launch_failure_leaves_no_earlier_chunk_running(
         del e  # drop the traceback, and with it the wrapper's frame
     assert (err, len(fake_popen.argvs)) == (errno.EAGAIN, 2)
     (first,) = fake_popen.children
-    # The wrapper returned control while chunk 0's process was still running;
-    # nothing in the caller holds the Popen to wait on it.
+    # Chunk 0's process is reaped before the error reaches the caller, who
+    # holds no Popen to wait on it with.
     assert first.returncode is not None
     assert _shown(rec) == [("UserWarning", NO_QVALUES_IN_TEXT_MODE)]
 
@@ -664,17 +654,11 @@ def _numeric_then_named_fimo_tsv(path: Path, n: int, prefix: str) -> None:
         fh.write("PLANTED1\tplanted\tchrX_gene\t5\t12\t+\t7\t1e-05\t\tTGTCTCTC\n")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "build_feature_matrix (fimo.py:339-341) reads sequence_name without "
-        "dtype=str: a large table mixing numeric and other names raises "
-        "DtypeWarning and the numeric-named hits come back as 0"
-    ),
-)
 def test_a_large_scan_with_numeric_sequence_names_neither_warns_nor_drops_hits(
     tmp_path,
 ):
+    """Was: sequence_name read without dtype=str, so pandas' chunked reader
+    typed the first chunk as int: DtypeWarning, and those hits came back 0."""
     n = 150_000
     tsv = tmp_path / "fimo.tsv"
     # Positive control: the same table with non-numeric names.
@@ -691,18 +675,12 @@ def test_a_large_scan_with_numeric_sequence_names_neither_warns_nor_drops_hits(
     np.testing.assert_array_equal(X, [[5.5], [5.5], [7.0]])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "build_feature_matrix (fimo.py:339-347) lets pandas infer ID columns: "
-        "an all-numeric sequence_name or motif_id becomes int64, matches no "
-        "str ID, and every hit is silently 0 -- with no warning to catch"
-    ),
-)
 @pytest.mark.parametrize(
     ("seq", "motif"), [("101", "PLANTED1"), ("s1", "1")], ids=["seq", "motif"]
 )
 def test_numeric_ids_in_a_small_scan_are_matched(tmp_path, seq, motif):
+    """Was: an all-numeric sequence_name or motif_id was inferred as int64,
+    matched no str ID, and every hit was silently 0, with no warning."""
     tsv = tmp_path / "fimo.tsv"
     row = "{m}\tplanted\t{s}\t5\t12\t+\t16\t1.47e-05\t\tTGTCTCTC\n"
     # Positive control: the same hit under non-numeric IDs.
