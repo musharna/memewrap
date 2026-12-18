@@ -774,16 +774,12 @@ def test_run_fimo_oc_interrupted_or_unlaunchable_leaves_no_table(
         assert not out.exists(), raised
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo --oc reuses its work dir and never clears fimo.tsv there, so a "
-    "zero exit that writes no table returns the PREVIOUS scan's hits",
-)
 def test_run_fimo_oc_zero_exit_without_a_table_after_an_earlier_scan_is_an_error(
     tmp_path, meme_bin, fake_run
 ):
-    """The wrapper's own postcondition ('fimo exited 0 but wrote no ...') is
-    defeated by the earlier run's fimo.tsv in the shared work dir."""
+    """The wrapper's own postcondition ('fimo exited 0 but wrote no ...') must
+    not be satisfied by an earlier run's fimo.tsv left in the shared work dir.
+    (It was, until run_fimo removed that file before FIMO starts.)"""
     fa1, db = _scan_inputs(tmp_path, "first.fa")
     fa2, _ = _scan_inputs(tmp_path, "second.fa")
     out = tmp_path / "hits.tsv"
@@ -810,11 +806,6 @@ def test_run_fimo_oc_zero_exit_without_a_table_after_an_earlier_scan_is_an_error
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo(text=True) leaves its .<out>.part file behind when FIMO "
-    "cannot be started or the run is interrupted",
-)
 @pytest.mark.parametrize(
     "raised",
     [OSError(8, "Exec format error"), KeyboardInterrupt()],
@@ -824,7 +815,8 @@ def test_run_fimo_text_a_run_that_dies_in_launch_leaves_nothing_named_for_out(
     tmp_path, meme_bin, fake_run, raised
 ):
     """A FimoError leaves no file named for out_tsv (see the test above); a
-    run that dies before FIMO's exit status exists should leave the same."""
+    run that dies before FIMO's exit status exists leaves the same -- no
+    `.<out>.part` either."""
     fa, db = _scan_inputs(tmp_path)
     out = tmp_path / "hits.tsv"
     fake = fake_run("--oc", stdout=FIMO_TEXT)
@@ -900,11 +892,6 @@ def _launched_state(fake: FakePopen) -> tuple[list[bool], list[bool]]:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel: when launching chunk k raises, chunks 0..k-1 are "
-    "left running unwaited and every opened stdout file is leaked",
-)
 def test_parallel_a_launch_failure_reaps_the_chunks_already_started(
     tmp_path, fake_popen, meme_bin
 ):
@@ -928,11 +915,6 @@ def test_parallel_a_launch_failure_reaps_the_chunks_already_started(
     assert _launched_state(fake_popen) == ([True, True], [True, True, True])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel: an interrupt while collecting chunk 0 leaves every "
-    "chunk process unwaited and every opened stdout file leaked",
-)
 def test_parallel_an_interrupt_while_collecting_reaps_every_chunk(
     tmp_path, fake_popen, meme_bin
 ):
@@ -1102,20 +1084,14 @@ def test_ame_every_ending_in_turn_over_one_outdir(tmp_path, meme_bin, fake_run):
     assert run_ame(s, db, out, control=c, meme_bin=meme_bin).read_text() == AME_RUN1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame(text=True) writes AME's stdout to ame.tsv BEFORE checking it "
-    "is a table, so a zero exit without one raises AmeError but leaves the file",
-)
 @pytest.mark.parametrize(
     "stdout", ["", "\n" + AME_HEADER], ids=["empty", "header-behind-blank-line"]
 )
 def test_ame_zero_exit_without_a_table_leaves_no_ame_tsv(
     tmp_path, meme_bin, fake_run, stdout
 ):
-    """run_sea had this bug and was fixed (CHANGELOG, Unreleased); run_ame,
-    which shares the shape, was not. The blank-line case is the bad one: the
-    file it leaves reads with read_ame as 'no motif enriched'."""
+    """The shape run_sea was fixed for, in its sibling. The blank-line case is
+    the bad one: such a file reads with read_ame as 'no motif enriched'."""
     s, c = _fastas(tmp_path)
     db = _motifs(tmp_path / "db.meme")
     out = tmp_path / "ame"
