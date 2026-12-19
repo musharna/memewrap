@@ -667,11 +667,6 @@ def test_sea_retry_to_exhaustion_leaves_no_table_then_a_retry_succeeds(
     assert fake_run.argvs == [expected] * 5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea --oc leaves the header-only sea.tsv a failing SEA wrote, "
-    "which reads as 'nothing enriched'",
-)
 def test_sea_oc_a_failed_run_leaves_no_table(tmp_path, fake_run):
     """sea.py:223-228. On the bioconda 5.5.9 build the module docstring names,
     `sea --oc` writes a header-only sea.tsv, then fails on its HTML template and
