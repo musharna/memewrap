@@ -522,10 +522,6 @@ def _oc(argv: list[str]) -> Path:
     return Path(argv[argv.index("-oc") + 1])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's directory: targets sharing one overwrite each other's tomtom.tsv",
-)
 def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake_tomtom):
     """tomtom.py promises the default outdir is derived "from both query and
     target" so that "repeated calls with one query and many targets do not

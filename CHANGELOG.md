@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`match_count`'s default outdir no longer collides for targets in one directory.**
+  It was named `tomtom_vs_<dir>` from the target's directory alone, for every target,
+  so `nulls/null_1.meme` and `nulls/null_2.meme` (or `db/jaspar.meme` and
+  `db/hocomoco.meme`) ran in one directory and each comparison deleted the last one's
+  `tomtom.tsv`; concurrent calls could read each other's table and return the wrong
+  count. The default is now `tomtom_vs_<dir>_<stem>`, and stays `tomtom_vs_<dir>` only
+  for STREME's generic `streme.txt`. Behaviour change: a non-`streme.txt` target's
+  default outdir has a new name (`db/planted.meme` gives `tomtom_vs_db_planted`, not
+  `tomtom_vs_db`). Two queries in one directory against one target, and `streme.txt`
+  targets whose directories share a name, still share a default outdir; pass `outdir`
+  for those.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but

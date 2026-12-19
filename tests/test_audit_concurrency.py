@@ -166,11 +166,6 @@ def _null_targets(tmp_path: Path, shared_dir: bool) -> tuple[Path, Path, Path]:
     return query, t0, t1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "concurrent calls on targets in one directory read each other's tomtom.tsv",
-)
 def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     tmp_path, monkeypatch
 ):
@@ -215,11 +210,6 @@ def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so a "
-    "second target in the same directory overwrites the first's tomtom.tsv",
-)
 def test_sequential_match_counts_keep_each_targets_table_on_disk(tmp_path, monkeypatch):
     """match_count's docstring: the default outdir is named for the target 'so
     repeated calls with one query and many targets do not overwrite each other'.
@@ -267,11 +257,6 @@ def _pool_match_count(args):
     reason="needs the fork start method to inherit the patched subprocess.run",
 )
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "Pool workers on targets in one directory read each other's tomtom.tsv",
-)
 def test_a_pool_of_match_counts_on_targets_in_one_directory_stays_separate(
     tmp_path, monkeypatch
 ):

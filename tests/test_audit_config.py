@@ -654,10 +654,10 @@ def test_run_tomtom_and_match_count_defaults(env, meme_bin, inputs, tmp_path):
     ]
 
     # match_count runs TOMTOM permissively (1.0, no-ssc) and filters at 0.1,
-    # into a directory named for the target's parent, beside the query.
+    # into a directory named for the target's directory and file, beside the query.
     env.calls.clear()
     assert match_count(db, db) == 2  # PLANTED1 and DECOY1 self-match, q < 1e-3
-    default_out = db.parent / f"tomtom_vs_{db.parent.name}"
+    default_out = db.parent / f"tomtom_vs_{db.parent.name}_{db.stem}"
     assert env.calls == [
         [
             exe,

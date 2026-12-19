@@ -311,12 +311,6 @@ def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
     assert _listing(out) == [], f"after TomtomError outdir holds {_listing(out)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named for the target's directory "
-    "only, so two targets in one directory share it and the second overwrites "
-    "the first's tomtom.tsv",
-)
 def test_match_count_two_targets_in_one_directory_do_not_share_an_outdir(
     tmp_path, fake_run
 ):

@@ -524,12 +524,6 @@ def test_match_count_default_outdir_is_named_for_the_targets_parent(tmp_path, me
     assert ocs == [str(tmp_path / "tomtom_vs_run_a"), str(tmp_path / "tomtom_vs_run_b")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tomtom.py:206 default outdir keys only on target.parent.name, so "
-    "targets nulls/null_0.meme and nulls/null_1.meme share one outdir and overwrite",
-)
 def test_match_count_default_outdir_differs_for_targets_in_one_directory(
     tmp_path, meme
 ):
