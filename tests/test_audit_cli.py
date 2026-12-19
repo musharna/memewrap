@@ -310,12 +310,6 @@ def test_a_bad_flag_is_a_usage_error_on_stderr_and_runs_nothing(bench, argv, mes
     assert (bench.self_checks, bench.run_alls) == (1, [(2, False)])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="run_bench accepts --repeats 0 / -1; measure() then never calls the "
-    "tool and Run.timing() raises IndexError minutes into the run",
-)
 @pytest.mark.parametrize("n", ["0", "-1"])
 def test_a_non_positive_repeat_count_is_a_usage_error(bench, rb, n):
     # Positive control: one repeat calls the tool once and times it.
@@ -359,12 +353,6 @@ def test_exit_status_and_streams_follow_the_documented_contract(bench):
     assert bench.err == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_bench prints 'MEME suite not found' to stdout, the report stream, "
-    "not stderr",
-)
 def test_a_missing_meme_suite_exits_1_with_the_reason_on_stderr(
     bench, monkeypatch, tmp_path
 ):
@@ -387,12 +375,6 @@ def test_a_missing_meme_suite_exits_1_with_the_reason_on_stderr(
     assert (bench.out, bench.err) == ("", expected)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_bench prints 'harness controls FAILED' to stdout, the report "
-    "stream, not stderr",
-)
 def test_failed_harness_controls_exit_1_with_the_failures_on_stderr(bench):
     assert bench.main("--no-doc") == 0  # positive control
     (bench.here / "results.json").unlink()
@@ -408,12 +390,6 @@ def test_failed_harness_controls_exit_1_with_the_failures_on_stderr(bench):
     assert (bench.out, bench.err) == ("", expected)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="argparse accepts --deb/--debu as --debug, but measure() tests the "
-    "literal '--debug' in sys.argv, so no traceback is printed",
-)
 def test_an_abbreviated_debug_flag_prints_the_traceback_as_debug_does(bench, rb):
     def boom():
         raise RuntimeError("boom")
@@ -450,13 +426,6 @@ _TOMTOM_TEXT = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=(KeyError, subprocess.CalledProcessError),
-    reason="judged() runs the judge outside measure()'s try, so a judge that raises "
-    "on one tool's output kills the whole bench (exit 1, no results.json) "
-    "instead of recording an error (exit 2)",
-)
 @pytest.mark.parametrize("judge", ["sites_vs_reference", "tomtom_discovery"])
 def test_a_judge_raising_on_one_tools_output_is_recorded_not_fatal(
     rb, fake_binary, tmp_path, judge
