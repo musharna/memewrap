@@ -1134,7 +1134,8 @@ def test_find_tool_with_an_empty_meme_bin_returns_the_path_it_checked(
     """The docstring promises an absolute path. `Path("") / "streme"` is the
     slash-free `streme`, and execvp resolves a slash-free name on PATH, not
     in the directory find_tool checked: the launch runs a different binary,
-    or none. MEME_BIN="" is already treated as unset; meme_bin="" is not."""
+    or none. meme_bin="" is now unset like MEME_BIN="", so the cwd is named
+    with ".", which builds the same slash-free `streme`."""
     p, c, _ = _inputs(tmp_path / "in")
     f = fake("streme")
     f.reply = Reply(oc_files={"streme.txt": STREME_TXT})
@@ -1144,7 +1145,7 @@ def test_find_tool_with_an_empty_meme_bin_returns_the_path_it_checked(
     assert found == Path(f.exe)
     assert found.is_absolute()
     monkeypatch.chdir(f.bin_dir)
-    run_streme(p, c, tmp_path / "out", meme_bin="")
+    run_streme(p, c, tmp_path / "out", meme_bin=".")
     argv0 = f.argvs[-1][0]
     assert Path(argv0).is_absolute(), f"launched {argv0!r}"
 

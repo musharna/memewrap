@@ -235,12 +235,6 @@ def test_an_empty_meme_bin_environment_variable_falls_back_to_path(
     assert find_tool("streme") == tmp_path / "cwd" / "streme"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tools.py:61 meme_bin='' becomes Path('.'), so find_tool runs ./streme "
-    "from the cwd before PATH, while MEME_BIN='' is treated as unset",
-)
 def test_an_empty_meme_bin_argument_falls_back_to_path_like_the_variable(
     tmp_path, monkeypatch
 ):
