@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **README "Use" discovery example now imports `run_fimo`.** Its last statement
+  calls `run_fimo(...)`, but the block's only import line did not bind it, so the
+  example copied as written raised `NameError` after the whole scan had run. The
+  q-value section now imports `run_fimo` itself.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
