@@ -403,14 +403,7 @@ _NO_STDERR = (
                 reason="streme.py:171 " + _NO_STDERR.format(and_cmd=" and command"),
             ),
         ),
-        pytest.param(
-            "tomtom",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="tomtom.py:116 " + _NO_STDERR.format(and_cmd=" and command"),
-            ),
-        ),
+        "tomtom",
         pytest.param(
             "fimo_oc",
             marks=pytest.mark.xfail(

@@ -261,10 +261,6 @@ WRAPPERS = {
     ),
 }
 
-_TOMTOM_LEAVES = (
-    "run_tomtom removes tomtom.tsv only BEFORE launching TOMTOM, so a TOMTOM "
-    "killed or interrupted after it began writing leaves its partial table"
-)
 _SEA_OC_LEAVES = (
     "run_sea(text=False) never removes sea.tsv after a failed launch, so a SEA "
     "killed or interrupted mid-write leaves a partial table that starts RANK\\t"
@@ -289,8 +285,8 @@ ENDINGS = [
     for w, e, marks in [
         ("streme", "killed", ()),
         ("streme", "interrupt", _xf(_STREME_KI_LEAVES)),
-        ("tomtom", "killed", _xf(_TOMTOM_LEAVES)),
-        ("tomtom", "interrupt", _xf(_TOMTOM_LEAVES)),
+        ("tomtom", "killed", ()),
+        ("tomtom", "interrupt", ()),
         ("sea_text", "killed", ()),
         ("sea_text", "interrupt", ()),
         ("sea_oc", "killed", _xf(_SEA_OC_LEAVES)),
@@ -808,7 +804,6 @@ TOMTOM_STUB = _stub(
 )
 
 
-@_xf(_TOMTOM_LEAVES)
 def test_real_tomtom_sigkilled_mid_write_leaves_no_table(inputs, tmp_path, monkeypatch):
     bindir = _stub_bin(tmp_path, {"tomtom": TOMTOM_STUB})
     out = tmp_path / "out"

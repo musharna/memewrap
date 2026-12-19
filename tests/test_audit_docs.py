@@ -745,12 +745,6 @@ def test_a_run_fimo_that_raises_leaves_nothing_at_out_tsv(tmp_path, meme):
     assert not out.exists(), "the earlier run's table survived a run that raised"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_tomtom raises FileNotFoundError/MemeToolNotFound before removing "
-    "tomtom.tsv, so an earlier run's table survives a run that raised",
-)
 def test_a_run_tomtom_that_raises_leaves_no_tomtom_tsv(tmp_path, meme):
     """run_tomtom docstring: "A run that raises leaves no tomtom.tsv in
     `outdir`"."""
@@ -985,13 +979,6 @@ def test_run_ame_control_is_required_and_each_documented_value_reaches_ame(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="memewrap.tomtom.__all__ omits read_tomtom, a documented public "
-    "function exported by memewrap.__all__, so `from memewrap.tomtom import *` "
-    "does not bind it",
-)
 def test_each_submodule_star_import_gives_its_names_in_the_package_api():
     """memewrap.__all__ groups names by module ("# tomtom" ...); each submodule
     is documented as the place a function lives (README: `memewrap.sea`,
