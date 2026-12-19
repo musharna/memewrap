@@ -192,20 +192,25 @@ def test_a_tab_still_separates_the_keyword_from_its_value(tmp_path):
 # `verify_meme_db` asked `is_file()` and then opened the path: check-then-act. A
 # file removed (or replaced by a directory) between the two raised from
 # `read_text`, breaking "Does not raise" for exactly the case the record has a
-# field for. The patch below runs the real `is_file` and then performs the
-# change, which is the interleaving a concurrent cleanup or re-download makes.
+# field for. The patch below runs the real `os.path.isfile` (the check
+# `verify_meme_db` makes) and then performs the change, which is the
+# interleaving a concurrent cleanup or re-download makes. It returns the list of
+# paths it fired on, so a test sees the injection happen rather than trusting it.
 
 
 def _change_after_is_file(monkeypatch, target, change):
-    real_is_file = Path.is_file
+    real_isfile = os.path.isfile
+    fired = []
 
-    def is_file(self):
-        answer = real_is_file(self)
-        if self == target:
-            change(self)
+    def isfile(path):
+        answer = real_isfile(path)
+        if Path(path) == target:
+            fired.append(path)
+            change(target)
         return answer
 
-    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(os.path, "isfile", isfile)
+    return fired
 
 
 @pytest.mark.parametrize(
@@ -225,8 +230,9 @@ def test_a_file_that_vanishes_after_the_check_is_reported_missing(
     p = tmp_path / "sub" / "db.meme"
     p.parent.mkdir()
     p.write_text(VALID)
-    _change_after_is_file(monkeypatch, p, change)
+    fired = _change_after_is_file(monkeypatch, p, change)
     db = verify_meme_db(p)
+    assert fired, "the race was never injected: verify_meme_db skipped the check"
     assert db == MotifDb(path=p, n_motifs=0, meme_version=None, exists=False)
     with pytest.raises(FileNotFoundError):
         db.require()
@@ -236,10 +242,11 @@ def test_a_file_that_stays_put_is_read_through_the_same_patch(tmp_path, monkeypa
     """Positive control: the patch itself does not make a file look missing."""
     p = tmp_path / "db.meme"
     p.write_text(VALID)
-    _change_after_is_file(monkeypatch, p, lambda _p: None)
+    fired = _change_after_is_file(monkeypatch, p, lambda _p: None)
     assert verify_meme_db(p) == MotifDb(
         path=p, n_motifs=2, meme_version="4", exists=True
     )
+    assert fired, "the patch never ran, so this control checked nothing"
 
 
 def test_an_unreadable_file_still_raises_rather_than_reading_as_missing(
