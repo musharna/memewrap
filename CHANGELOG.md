@@ -6,6 +6,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_tomtom` keeps its promise that a run that raises leaves no `tomtom.tsv`.**
+  An earlier run's table was removed only just before launch, so a run refused for
+  a missing query or target file, or a missing `tomtom` binary, left it in place; and
+  a table written by a TOMTOM that then failed, was killed or was interrupted stayed
+  behind after the error. The earlier table is now removed first, and this run's is
+  removed however the run fails. `tomtom.html` and `tomtom.xml` are untouched.
+- **`run_tomtom` passes a relative query or target path starting with `-` as a
+  file.** TOMTOM has no `--` and read such a path as an option (a target named
+  `-evalue` turned `-thresh` into an E-value threshold and exited 0); it is now
+  passed as `./-evalue`.
+- **`run_tomtom` and `match_count` handle non-UTF-8 bytes in TOMTOM's output.** A
+  failure message quoting a non-UTF-8 path raised `UnicodeDecodeError` instead of
+  `TomtomError`, and `read_tomtom` (so `match_count`) raised it on a successful
+  comparison under a non-UTF-8 directory, which TOMTOM's provenance trailer quotes.
+  stderr is now decoded as UTF-8 with such bytes spelled out (`\xe9`), and
+  `read_tomtom` reads UTF-8 whatever the locale, keeping undecodable bytes.
+- **`run_tomtom`'s "exited 0 but wrote no tomtom.tsv" error carries the command and
+  TOMTOM's stderr**, as its non-zero-exit error and SEA's and AME's already did.
+- **`from memewrap.tomtom import *` provides `read_tomtom`**, which the package
+  exports from that module.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
