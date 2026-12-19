@@ -393,7 +393,8 @@ def test_exit_zero_without_streme_txt_is_an_error_not_a_result(tmp_path, fake_st
         run_streme(p, c, out, extra=["--text"], meme_bin=bindir)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} "
-        "(contents: ['notes.txt', 'sites.tsv'])"
+        "(contents: ['notes.txt', 'sites.tsv'])\n"
+        f"  command: {' '.join(fake_streme.argvs[-1])}\n  stderr: "
     )
 
 
@@ -475,7 +476,8 @@ def test_exit_zero_over_an_earlier_run_is_an_error_not_the_earlier_result(
     with pytest.raises(StremeError) as e:
         run_streme(p, c, out, thresh=0.05, extra=["--text"], meme_bin=bindir)
     assert str(e.value) == (
-        f"streme exited 0 but wrote no streme.txt in {out} (contents: [])"
+        f"streme exited 0 but wrote no streme.txt in {out} (contents: [])\n"
+        f"  command: {' '.join(fake_streme.argvs[-1])}\n  stderr: "
     )
     assert sorted(out.iterdir()) == []
 
@@ -644,7 +646,8 @@ def test_every_run_returns_this_runs_file_or_raises_and_leaves_none(
             )
         else:
             assert str(e.value) == (
-                f"streme exited 0 but wrote no streme.txt in {out} (contents: [])"
+                f"streme exited 0 but wrote no streme.txt in {out} (contents: [])\n"
+                f"  command: {' '.join(argv)}\n  stderr: {_stderr_seen(err)}"
             )
 
     fake_streme.succeed()

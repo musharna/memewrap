@@ -214,15 +214,7 @@ _STDOUT = {"streme": "", "sea": _SEA_TABLE, "ame": _AME_TABLE}
 @pytest.mark.parametrize(
     "make",
     [
-        pytest.param(
-            _streme_call,
-            id="streme",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="run_streme(extra='--verbosity=1') appends list(extra): "
-                "13 one-character argv entries reach STREME",
-            ),
-        ),
+        pytest.param(_streme_call, id="streme"),
         pytest.param(_sea_call, id="sea"),
         pytest.param(
             _ame_call,

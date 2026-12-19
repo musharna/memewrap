@@ -544,6 +544,7 @@ def test_streme_every_ending_in_turn_over_one_outdir(tmp_path, meme_bin, fake_ru
         run_streme(p, c, out, meme_bin=meme_bin)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(argv)}\n  stderr: "
     )
 
     for raised in (OSError(8, "Exec format error"), KeyboardInterrupt()):
