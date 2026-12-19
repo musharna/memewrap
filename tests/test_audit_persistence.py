@@ -318,10 +318,6 @@ def test_an_ame_exit_0_without_a_table_leaves_no_ame_tsv(tmp_path, fake_ame):
     assert not tsv.exists(), f"a run that raised left ame.tsv: {tsv.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame(text=False) leaves the 0-byte ame.tsv a failed `ame --oc` wrote",
-)
 def test_a_failed_ame_oc_run_leaves_no_ame_tsv(tmp_path, fake_ame):
     """The bioconda 5.5.9 `ame --oc` truncates ame.tsv to 0 bytes and exits 1.
     run_ame raises AmeError and leaves the empty file, which read_ame then fails

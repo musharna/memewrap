@@ -671,7 +671,9 @@ def test_any_bytes_sea_prints_come_back_as_its_table_or_as_sea_error(
     stdout = head + body
     fake_sea.stdout, fake_sea.stderr, fake_sea.returncode = stdout, stderr, returncode
     kw = {"control": c, "meme_bin": fake_sea.bin_dir}
-    if returncode == 0 and head == b"RANK\t":
+    # By stdout, not head: an empty head before a body that starts RANK\t is
+    # a table too.
+    if returncode == 0 and stdout.startswith(b"RANK\t"):
         assert run_sea(p, motif_db, out, **kw).read_bytes() == stdout
         return
     with pytest.raises(SeaError) as e:

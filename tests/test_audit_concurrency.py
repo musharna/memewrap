@@ -870,10 +870,6 @@ def _ame_fake(oc_table, stdout):
     return run
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_ame --oc leaves the 0-byte ame.tsv AME wrote before exiting 1",
-)
 def test_a_failed_oc_ame_run_leaves_no_table_for_a_retry_to_find(tmp_path, monkeypatch):
     """tests/test_ame.py records bioconda AME 5.5.9 under --oc: 'a 0-byte
     ame.tsv, the template error, exit 1'.

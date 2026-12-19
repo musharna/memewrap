@@ -269,10 +269,6 @@ _SEA_OC_LEAVES = (
     "run_sea(text=False) never removes sea.tsv after a failed launch, so a SEA "
     "killed or interrupted mid-write leaves a partial table that starts RANK\\t"
 )
-_AME_OC_LEAVES = (
-    "run_ame(text=False) never removes ame.tsv after a failed launch, so an AME "
-    "killed or interrupted mid-write leaves a partial table that starts rank\\t"
-)
 _STREME_KI_LEAVES = (
     "run_streme removes streme.txt after a non-zero exit but not when "
     "subprocess.run raises (KeyboardInterrupt), so an interrupted STREME's "
@@ -297,8 +293,8 @@ ENDINGS = [
         ("sea_oc", "interrupt", _xf(_SEA_OC_LEAVES)),
         ("ame_text", "killed", ()),
         ("ame_text", "interrupt", ()),
-        ("ame_oc", "killed", _xf(_AME_OC_LEAVES)),
-        ("ame_oc", "interrupt", _xf(_AME_OC_LEAVES)),
+        ("ame_oc", "killed", ()),
+        ("ame_oc", "interrupt", ()),
         ("fimo_text", "killed", ()),
         ("fimo_text", "interrupt", ()),
         ("fimo_oc", "killed", ()),

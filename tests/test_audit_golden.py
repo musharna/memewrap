@@ -781,16 +781,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
                 "which reads as 'nothing enriched'",
             ),
         ),
-        pytest.param(
-            "ame",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="ame.py:158 run_ame(text=False) raises AmeError on a "
-                "non-zero exit but leaves the header-only ame.tsv AME wrote, "
-                "which reads as 'nothing enriched'",
-            ),
-        ),
+        "ame",
     ],
 )
 def test_an_oc_run_that_fails_rendering_leaves_no_table(tmp_path, fake, bindir, tool):
