@@ -412,22 +412,20 @@ STALE_ON_LOOKUP = {
         "tomtom.tsv (:106), so a missing binary raises and leaves the earlier "
         "run's table, against 'A run that raises leaves no tomtom.tsv'"
     ),
-    "fimo": (
-        "run_fimo looks fimo up (fimo.py:167) before removing an earlier out_tsv "
-        "(:171), so a missing binary raises and leaves the earlier run's table, "
-        "against 'A run that raises leaves nothing at out_tsv'"
-    ),
 }
 
 
 @pytest.mark.parametrize(
     "tool",
     [
-        pytest.param(
-            t,
-            marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
-        )
-        for t, why in STALE_ON_LOOKUP.items()
+        *(
+            pytest.param(
+                t,
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
+            )
+            for t, why in STALE_ON_LOOKUP.items()
+        ),
+        "fimo",
     ],
 )
 def test_a_missing_binary_does_not_leave_an_earlier_table_in_place(

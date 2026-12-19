@@ -450,13 +450,6 @@ def _fimo_oc_writes(argv: list[str]) -> dict[Path, bytes]:
     return {oc / "fimo.tsv": _b(FIMO_OC_ROWS + _fimo_oc_trailer(" ".join(argv[1:])))}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_fimo (--oc) copies fimo.tsv through open() in text mode; FIMO's "
-    "provenance trailer quotes the paths, so a SUCCESSFUL scan under a non-UTF-8 "
-    "directory raises UnicodeDecodeError before the trailer is stripped",
-)
 def test_fimo_oc_success_under_a_non_utf8_directory_writes_the_rows(
     tmp_path, fake_meme
 ):
@@ -704,6 +697,11 @@ def _run_in_c_locale(tmp_path: Path, case: str, header: str) -> dict:
         PYTHONUTF8="0",
         PYTHONPATH=str(Path(memewrap.__file__).resolve().parent.parent),
     )
+    # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, every
+    # trampoline in this child looks up a mutmut config it cannot find and
+    # raises before the code under test (see test_fimo.py). Run the original.
+    if env.get("MUTANT_UNDER_TEST") == "stats":
+        env["MUTANT_UNDER_TEST"] = ""
     proc = _REAL_RUN(
         [
             *(sys.executable, "-X", "utf8=0", "-c", _CHILD, case, str(work)),
@@ -728,16 +726,25 @@ def _expected(case: str, header: str, rows: str) -> str:
     return rows
 
 
-@pytest.mark.parametrize(
-    "case", ["run_fimo", "split_fasta", "merge_fimo_tsvs", "read_tomtom"]
-)
-@pytest.mark.xfail(
+_LOCALE_CODEC = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason="fimo.py's and _table.py's open() calls take the locale codec while "
     "build_feature_matrix reads UTF-8: under a non-UTF-8 locale a UTF-8 "
     "sequence or motif name raises UnicodeDecodeError here, though "
     "build_feature_matrix reads the same table in the same process",
+)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "run_fimo",
+        *(
+            pytest.param(c, marks=_LOCALE_CODEC)
+            for c in ("split_fasta", "merge_fimo_tsvs", "read_tomtom")
+        ),
+    ],
 )
 def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
     # Positive control: an ASCII sequence name passes through exactly, in the

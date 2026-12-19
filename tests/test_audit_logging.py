@@ -411,14 +411,7 @@ _NO_STDERR = (
                 reason="tomtom.py:116 " + _NO_STDERR.format(and_cmd=" and command"),
             ),
         ),
-        pytest.param(
-            "fimo_oc",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="fimo.py:205 " + _NO_STDERR.format(and_cmd=""),
-            ),
-        ),
+        "fimo_oc",
         "sea",
         "ame",
     ],

@@ -273,7 +273,10 @@ def test_run_fimo_does_not_return_an_earlier_calls_table(
     # The second call: FIMO exits 0 and writes no table.
     second = tmp_path / "run" / second_out
     fake_fimo_oc.table = None
-    produced = second.parent / ".hits_fimo_oc" / "fimo.tsv"
+    # Each out_tsv name has its own work dir (two scans into one directory must
+    # not share one), so for hits.txt there is no earlier fimo.tsv to find.
+    workdir = {"hits.tsv": ".hits_fimo_oc", "hits.txt": ".hits.txt.fimo_oc"}
+    produced = second.parent / workdir[second_out] / "fimo.tsv"
     with pytest.raises(FimoError) as e:
         # Today this returns `second`, holding the first call's s1 hit.
         run_fimo(fa, db, second, meme_bin=bindir)

@@ -982,11 +982,6 @@ def test_a_repeated_gene_id_gets_its_scores_in_every_row(meme, inputs):
     assert X.tolist() == [[16.0], [12.25], [16.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo's --oc copy drops every line starting with '#', so hits of a motif whose ID starts with '#' vanish",
-)
 def test_a_motif_id_starting_with_hash_survives_the_default_scan(meme, inputs):
     """fimo.py:210. FIMO's provenance trailer follows a blank line at the end of
     fimo.tsv, but run_fimo strips every `#` line, and a data row for motif `#1`
