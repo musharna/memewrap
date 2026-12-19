@@ -776,13 +776,6 @@ def test_match_count_does_not_depend_on_what_the_motifs_are_called(
         ("obs/streme.txt", ["null_1/streme.txt", "null_2/streme.txt"]),
         pytest.param(
             ("q.meme", ["dbs/jaspar.meme", "dbs/hocomoco.meme"]),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="match_count's default outdir (tomtom.py:191-192) is named for "
-                "the target's directory only, so two targets in one directory share "
-                "it and the second comparison deletes the first's tomtom.tsv",
-            ),
             id="two-targets-in-one-directory",
         ),
         pytest.param(

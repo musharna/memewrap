@@ -656,11 +656,6 @@ def test_match_count_refusal_leaves_the_previous_comparison_and_launches_nothing
     assert sorted(f.name for f in auto.iterdir()) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "targets sharing a directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_keeps_each_targets_table_when_targets_share_a_directory(
     tmp_path, meme_bin, fake_run
 ):

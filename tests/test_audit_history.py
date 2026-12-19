@@ -867,13 +867,6 @@ def test_run_ame_that_raises_leaves_no_ame_tsv(tmp_path, bindir, fake_run):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's parent dir "
-    "name only (tomtom.py:191), so two targets in one directory share "
-    "tomtom_vs_<dir> and the second comparison overwrites the first's table",
-)
 def test_match_count_default_outdir_is_distinct_per_target(tmp_path, bindir, fake_run):
     _, _, q = _inputs(tmp_path)
     dbs = tmp_path / "dbs"

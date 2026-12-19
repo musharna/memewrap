@@ -612,13 +612,6 @@ def test_verify_meme_db_refuses_an_html_error_page_that_mentions_motifs(tmp_path
     assert verify_meme_db(page).require(expect_min=2).n_motifs == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's PARENT dir, "
-    "so two targets in one directory share tomtom_vs_<dir> and the second run "
-    "overwrites the first's tomtom.tsv",
-)
 def test_match_count_default_outdirs_do_not_collide_for_one_query_many_targets(
     tmp_path, meme
 ):
@@ -881,8 +874,8 @@ def test_match_count_counts_distinct_query_motifs_strictly_below_q_thresh(
     assert match_count(q, t, q_thresh=0.01, meme_bin=meme.bin_dir) == 1
     assert [a[a.index("-thresh") + 1] for a in meme.argvs] == ["1.0", "1.0"]
     # The detail file is the complete comparison, re-filterable on disk.
-    # Named for the target's directory (both files sit in tmp_path).
-    detail = tmp_path / f"tomtom_vs_{tmp_path.name}" / "tomtom.tsv"
+    # Named for the target's directory and file (both files sit in tmp_path).
+    detail = tmp_path / f"tomtom_vs_{tmp_path.name}_t" / "tomtom.tsv"
     assert len(pd.read_csv(detail, sep="\t", comment="#")) == 4
     with pytest.raises(ValueError) as e:
         match_count(q, t, q_thresh=0.2, tomtom_thresh=0.1, meme_bin=meme.bin_dir)

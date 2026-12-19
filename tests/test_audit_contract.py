@@ -477,12 +477,6 @@ def test_match_count_counts_distinct_queries_strictly_below_q_thresh(
     assert len(fake_run.argvs) == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named from the target's PARENT "
-    "directory only, so targets that share a directory (db/null_1.meme, "
-    "db/null_2.meme) write into one tomtom_vs_db and overwrite each other",
-)
 def test_match_count_default_outdirs_differ_for_targets_in_one_directory(
     tmp_path, meme_bin, fake_run
 ):

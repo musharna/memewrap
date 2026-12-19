@@ -143,11 +143,6 @@ def _tomtom_writes_header_only(cmd):
     return 0, "", ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named for the target's parent "
-    "directory, so targets in one directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_default_outdirs_are_distinct_for_targets_in_one_directory(
     tmp_path, fake_tomtom
 ):

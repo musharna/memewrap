@@ -453,13 +453,6 @@ def _table_naming_target(argv: list[str]) -> str:
     return TT_HEADER + f"Q1\t{target}\t0\t1e-06\t1e-04\t0.001\t8\tA\tA\t+\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tomtom.py:206 match_count's default outdir is keyed on the target's "
-    "DIRECTORY, so two targets in one directory share an outdir and the second "
-    "comparison overwrites the first's tomtom.tsv",
-)
 def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake, bindir):
     (q,) = _files(tmp_path / "q", "query.meme")
     fake.writes = {"tomtom.tsv": _table_naming_target}

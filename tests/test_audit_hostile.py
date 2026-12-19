@@ -996,12 +996,6 @@ def test_run_fimo_refuses_an_out_tsv_that_is_one_of_its_inputs(tmp_path, fake, v
 # --- Bug 7: match_count's default outdir collides for targets in one dir --
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count names its default outdir after the target's parent "
-    "directory, so two targets in one directory overwrite each other's table",
-)
 def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory(
     tmp_path, fake
 ):
