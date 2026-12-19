@@ -23,7 +23,6 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -72,23 +71,6 @@ def _fimo_row(motif: str, seq: str, score: float) -> str:
 
 def _tt_row(query: str, target: str, q_value: str) -> str:
     return f"{query}\t{target}\t0\t1e-06\t1e-04\t{q_value}\t8\tACGTACGT\tACGTACGT\t+\n"
-
-
-def _name_too_long_leaks() -> bool:
-    """True where Path.is_file() raises ENAMETOOLONG instead of returning False.
-
-    Pure stdlib, so it is safe at collection time. Before Python 3.14
-    pathlib ignored only ENOENT/ENOTDIR/EBADF/ELOOP; the verify_meme_db bug
-    below that rests on it exists only where this is True.
-    """
-    try:
-        Path(tempfile.gettempdir(), "a" * 300).is_file()
-    except OSError:
-        return True
-    return False
-
-
-NAME_TOO_LONG_LEAKS = _name_too_long_leaks()
 
 
 # --------------------------------------------------------------------------
@@ -311,13 +293,6 @@ def test_a_version_header_without_a_number_has_no_version(tmp_path):
     assert verify_meme_db(bad).meme_version is None
 
 
-@pytest.mark.xfail(
-    NAME_TOO_LONG_LEAKS,
-    strict=True,
-    raises=OSError,
-    reason="motifdb.py:81 Path.is_file() raises ENAMETOOLONG on Python < 3.14, so "
-    "verify_meme_db (documented 'Does not raise') leaks OSError for a long name",
-)
 def test_verify_meme_db_reports_a_very_long_path_as_absent(tmp_path):
     missing = tmp_path / "absent.meme"
     assert verify_meme_db(missing) == MotifDb(

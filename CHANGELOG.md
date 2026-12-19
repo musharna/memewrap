@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`verify_meme_db` reports a path too long to stat as absent instead of raising.**
+  It is documented "Does not raise", but on Python < 3.14 it checked the path with
+  `Path.is_file()`, which re-raises every `OSError` except "no such file", so a name
+  over the filesystem's limit leaked `OSError: [Errno 36] File name too long`. It now
+  uses `os.path.isfile`, as `Path.is_file` itself does from 3.14 on: the record says
+  `exists=False` and `require()` raises the usual `FileNotFoundError`.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
