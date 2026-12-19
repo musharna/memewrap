@@ -414,7 +414,9 @@ def test_streme_and_sea_take_dash_leading_paths_as_option_values(
     p, c = _fasta(tmp_path / "-p.fa"), _fasta(tmp_path / "-c.fa")
     m = _meme_db(tmp_path / "-m.meme")
     assert run_streme(p.name, c.name, "so") == Path("so/streme.txt")
-    assert fake.argvs("streme")[-1][:4] == ["--p", "-p.fa", "--n", "-c.fa"]
+    # STREME hands --n on to fasta-get-markov, which reads "-c.fa" as an
+    # option (test_audit_hostile), so run_streme sends it as "./-c.fa".
+    assert fake.argvs("streme")[-1][:4] == ["--p", "./-p.fa", "--n", "./-c.fa"]
     assert run_sea(p.name, m.name, "se") == Path("se/sea.tsv")
     assert fake.argvs("sea")[-1] == ["--text", "--p", "-p.fa", "--m", "-m.meme"]
 

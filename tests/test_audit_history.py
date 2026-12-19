@@ -498,6 +498,7 @@ def test_run_streme_never_returns_an_earlier_runs_streme_txt(
         run_streme(p, c, out, meme_bin=bindir, extra=["--text"])
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(fake_run.argvs[-1])}\n  stderr: "
     )
 
     run_streme(p, c, out, meme_bin=bindir)

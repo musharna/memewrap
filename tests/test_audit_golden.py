@@ -569,6 +569,7 @@ def test_run_streme_failure_messages_and_what_each_leaves(tmp_path, fake, bindir
         run_streme(p, c, out, meme_bin=bindir)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(argv)}\n  stderr: "
     )
 
 

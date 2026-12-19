@@ -494,10 +494,14 @@ EXTRA_BUG = (
     "its usage text, and real SEA (fixed on main by d78ef47) exited 0 with the "
     "seed never applied"
 )
-# The refusal main's d78ef47 gave run_sea, whole. STREME and AME have none yet,
-# so for them the test asks only for a TypeError that names `extra`.
+# The refusal main's d78ef47 gave run_sea, and run_streme's, whole. AME has none
+# yet, so for it the test asks only for a TypeError that names `extra`.
 EXTRA_REFUSAL = {
     "sea": (
+        "extra must be a list of arguments, got a str: '--seed 7'; "
+        "pass ['--seed 7'], or split it into separate items"
+    ),
+    "streme": (
         "extra must be a list of arguments, got a str: '--seed 7'; "
         "pass ['--seed 7'], or split it into separate items"
     ),
@@ -718,6 +722,7 @@ def test_streme_failures_carry_the_command_and_what_streme_said(tmp_path, meme):
         run_streme(i.p, i.c, out, meme_bin=meme.bindir)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(meme.argvs[-1])}\n  stderr: "
     )
 
 

@@ -943,7 +943,6 @@ def test_run_sea_uses_a_control_whose_relative_name_starts_with_a_dash(
     )
 
 
-@pytest.mark.xfail(strict=True, raises=StremeError, reason=f"run_streme: {_DASH}")
 def test_run_streme_uses_a_control_whose_relative_name_starts_with_a_dash(
     tmp_path, fake, monkeypatch
 ):
@@ -1057,7 +1056,7 @@ _STR_EXTRA = pytest.mark.xfail(
 @pytest.mark.parametrize(
     "wrapper",
     [
-        pytest.param("streme", marks=_STR_EXTRA),
+        "streme",
         "sea",
         pytest.param("ame", marks=_STR_EXTRA),
     ],

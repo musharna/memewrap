@@ -711,11 +711,6 @@ def _streme_txt(primary: Path) -> str:
     return f"MEME version 5.5.9\n\nMOTIF 1-{primary.stem} STREME-1\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_streme interrupted after STREME truncated streme.txt leaves that "
-    "0-byte streme.txt in outdir",
-)
 def test_an_interrupted_streme_run_leaves_no_streme_txt(tmp_path, monkeypatch):
     """run_streme's docstring: 'Once STREME is launched, a run that raises
     leaves no streme.txt in outdir'. Its own comment (streme.py:154-155) says
