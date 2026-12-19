@@ -6,6 +6,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_fimo_parallel` gives the same file for every `n_chunks`.** Records are dealt
+  to chunks round-robin, and the chunk outputs were concatenated chunk by chunk, so
+  the merged `fimo.tsv`'s row order changed with `n_chunks`. Rows are now merged in
+  the order one `fimo --text` over the whole FASTA prints them: motif by motif (in
+  motif-file order), records in input order. Checked against FIMO 5.5.9 for
+  `n_chunks` 1 to 40.
+- **`run_fimo_parallel` scans a Latin-1 or "UTF-8 with BOM" FASTA.** The FASTA, the
+  chunk outputs and FIMO's stderr were decoded as strict UTF-8, so a sequence name
+  FIMO accepts (`s\xe91`) raised `UnicodeDecodeError`; non-UTF-8 bytes are now copied
+  through unchanged. A leading byte-order mark made the first line `\ufeff>s1`, not a
+  header, so the first record was never scanned; it is now dropped.
+- **`run_fimo_parallel` refuses bad input before doing any work.** A `thresh` FIMO
+  reads as 0 (`"le-4"`, `"abc"`, `0`, a negative, `nan`, a bool) made every chunk
+  report no hits; it now raises `ValueError`. A missing motif file launched one FIMO
+  per chunk, all failing; it now raises `FileNotFoundError`, as `run_fimo` does. A
+  missing `fimo` is now reported before the FASTA is copied into chunk files.
+- **A failed `run_fimo_parallel` chunk names its command.** Each failure in the
+  `FimoError` message is followed by `command: ...`, which gives the chunk's input
+  file and can be re-run, as `run_fimo` already reports.
+- **`merge_fimo_tsvs` streams.** It held every part's lines in memory at once; the
+  merge now copies one line at a time (each part is held open until it ends).
+- **`build_feature_matrix("g1", ...)` is the matrix for gene `g1`.** A bare string
+  was iterated, giving genes `"g"` and `"1"` and an all-zero matrix; it is now one ID,
+  as `verify_tools` reads a bare tool name. The same holds for `motif_ids`.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but

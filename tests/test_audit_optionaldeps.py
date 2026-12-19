@@ -371,11 +371,6 @@ def test_parallel_fimo_with_a_missing_fasta_raises_FileNotFoundError_naming_it(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel never checks that `motifs` exists: a missing motif "
-    "file launches one FIMO per chunk instead of raising FileNotFoundError",
-)
 def test_parallel_fimo_with_a_missing_motif_file_is_refused_before_launching(
     tmp_path, meme, no_meme_anywhere
 ):

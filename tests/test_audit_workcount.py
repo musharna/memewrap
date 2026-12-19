@@ -676,13 +676,6 @@ def test_run_fimo_parallel_launches_one_fimo_per_chunk_and_looks_it_up_once(
     assert rows == sorted(_text_row(f"s{i}").rstrip("\n") for i in (0, 1, 2))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=BoundExceeded,
-    reason="run_fimo_parallel never checks that the motif file exists, so a "
-    "missing one launches n_chunks FIMO processes that all fail (run_fimo "
-    "refuses it with FileNotFoundError and launches none)",
-)
 def test_run_fimo_parallel_launches_nothing_for_a_missing_motif_file(meter, tmp_path):
     fa = _fasta(tmp_path / "in.fa", 8, carriers={1})
     db = _db(tmp_path / "db.meme")
@@ -711,13 +704,6 @@ def test_run_fimo_parallel_launches_nothing_for_a_missing_motif_file(meter, tmp_
     assert meter.lookups == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=BoundExceeded,
-    reason="run_fimo_parallel splits and writes the whole FASTA into chunk files "
-    "before looking fimo up, so a missing binary costs a full copy of the input "
-    "on disk before MemeToolNotFound",
-)
 def test_run_fimo_parallel_writes_nothing_before_a_missing_fimo_is_reported(
     meter, tmp_path
 ):

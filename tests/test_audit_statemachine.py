@@ -842,9 +842,9 @@ def test_parallel_a_rerun_with_fewer_chunks_merges_only_its_own_chunks(
     big = _corpus(tmp_path / "big.fa", 8, {1, 2, 3, 5, 6, 7})
     with pytest.warns(UserWarning, match="^fimo --text streams hits"):
         merged = run_fimo_parallel(big, db, out, n_chunks=4, meme_bin=meme_bin)
-    # Chunk i holds s_i and s_{i+4}.
+    # Chunk i holds s_i and s_{i+4}; merged in input order.
     assert merged.read_text() == FIMO_HEADER + "".join(
-        _hit(i) for i in (1, 5, 2, 6, 3, 7)
+        _hit(i) for i in (1, 2, 3, 5, 6, 7)
     )
 
     small = _corpus(tmp_path / "small.fa", 2, {0})
@@ -866,13 +866,15 @@ def test_parallel_a_failed_scan_then_a_retry(tmp_path, fake_popen, meme_bin):
     fa = _corpus(tmp_path / "in.fa", 4, {0, 1, 2, 3})
     with pytest.warns(UserWarning):
         good = run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=meme_bin)
-    assert good.read_text() == FIMO_HEADER + _hit(0) + _hit(2) + _hit(1) + _hit(3)
+    assert good.read_text() == FIMO_HEADER + _hit(0) + _hit(1) + _hit(2) + _hit(3)
 
     fake_popen.fail = {"chunk_0.fa": ("FATAL: a\n", 1), "chunk_1.fa": ("FATAL: b\n", 2)}
     with pytest.warns(UserWarning), pytest.raises(FimoError) as e:
         run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=meme_bin)
+    cmd = [" ".join(a) for a in fake_popen.argvs[2:]]
     assert str(e.value) == (
-        "FIMO chunk(s) failed:\n  fimo_0.txt (rc=1): FATAL: a\n  fimo_1.txt (rc=2): FATAL: b"
+        f"FIMO chunk(s) failed:\n  fimo_0.txt (rc=1): FATAL: a\n    command: {cmd[0]}"
+        f"\n  fimo_1.txt (rc=2): FATAL: b\n    command: {cmd[1]}"
     )
     assert not good.exists()
     assert [p.returncode for p in fake_popen.procs[2:]] == [1, 2]
@@ -880,7 +882,7 @@ def test_parallel_a_failed_scan_then_a_retry(tmp_path, fake_popen, meme_bin):
     fake_popen.fail = {}
     with pytest.warns(UserWarning):
         again = run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=meme_bin)
-    assert again.read_text() == FIMO_HEADER + _hit(0) + _hit(2) + _hit(1) + _hit(3)
+    assert again.read_text() == FIMO_HEADER + _hit(0) + _hit(1) + _hit(2) + _hit(3)
     assert all(fh.closed for fh in fake_popen.stdouts)
 
 

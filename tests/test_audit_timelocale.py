@@ -562,13 +562,6 @@ class FakeFimoPopen:
         return _REAL_POPEN(_stub(out, b"", 0), **kwargs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="split_fasta reads FASTA as UTF-8 without stripping a BOM, so a "
-    "Windows 'UTF-8 with BOM' file's first line is '\\ufeff>s1', not a header: "
-    "run_fimo_parallel silently never scans s1",
-)
 def test_a_bom_fasta_loses_no_record_in_run_fimo_parallel(
     tmp_path, fake_meme, monkeypatch
 ):
@@ -704,6 +697,12 @@ def _run_in_c_locale(tmp_path: Path, case: str, header: str) -> dict:
         PYTHONUTF8="0",
         PYTHONPATH=str(Path(memewrap.__file__).resolve().parent.parent),
     )
+    # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, every
+    # trampoline in this child looks up a mutmut config the child cannot find
+    # and raises before the code under test runs (as in test_fimo's EMFILE
+    # probe). A child's hits never reach mutmut anyway: run the original code.
+    if env.get("MUTANT_UNDER_TEST") == "stats":
+        env["MUTANT_UNDER_TEST"] = ""
     proc = _REAL_RUN(
         [
             *(sys.executable, "-X", "utf8=0", "-c", _CHILD, case, str(work)),
@@ -728,16 +727,26 @@ def _expected(case: str, header: str, rows: str) -> str:
     return rows
 
 
-@pytest.mark.parametrize(
-    "case", ["run_fimo", "split_fasta", "merge_fimo_tsvs", "read_tomtom"]
-)
-@pytest.mark.xfail(
+_LOCALE_CODEC = pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
     reason="fimo.py's and _table.py's open() calls take the locale codec while "
     "build_feature_matrix reads UTF-8: under a non-UTF-8 locale a UTF-8 "
     "sequence or motif name raises UnicodeDecodeError here, though "
     "build_feature_matrix reads the same table in the same process",
+)
+
+
+# split_fasta and merge_fimo_tsvs were fixed by the fimo.py fix wave (UTF-8,
+# not the locale codec); run_fimo and read_tomtom still take the locale codec.
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param("run_fimo", marks=_LOCALE_CODEC),
+        "split_fasta",
+        "merge_fimo_tsvs",
+        pytest.param("read_tomtom", marks=_LOCALE_CODEC),
+    ],
 )
 def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
     # Positive control: an ASCII sequence name passes through exactly, in the

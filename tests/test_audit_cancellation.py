@@ -900,7 +900,10 @@ def test_real_parallel_one_child_sigkilled_reports_it_and_reaps_the_rest(
         run_fimo_parallel(
             inputs["primary"], inputs["motifs"], out, n_chunks=3, meme_bin=bindir
         )
-    assert str(e.value) == "FIMO chunk(s) failed:\n  fimo_1.txt (rc=-9): "
+    assert str(e.value) == (
+        "FIMO chunk(s) failed:\n  fimo_1.txt (rc=-9): \n    command: "
+        f"{bindir / 'fimo'} --text --thresh 1e-4 {inputs['motifs']} {out / 'chunk_1.fa'}"
+    )
     assert merged.exists() is False
     # The surviving chunks ran to completion and were collected, not orphaned.
     assert (out / "fimo_0.txt").read_text() == FIMO_HEADER + FIMO_ROW % "chunk_0"

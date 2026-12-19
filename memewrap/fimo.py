@@ -39,11 +39,18 @@ leading header line in every chunk regardless of index.
 
 from __future__ import annotations
 
+import heapq
 import os
 import queue
+import re
 import subprocess
 import threading
 import warnings
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack
+from itertools import chain
+from operator import itemgetter
 from pathlib import Path
 from typing import IO
 
@@ -71,11 +78,17 @@ def _read_fasta_records(path: Path) -> list[tuple[str, str]]:
 
     Biopython is a heavy dependency to add for splitting a FASTA, and the source
     only used SeqIO.parse/write to round-trip the records unchanged.
+
+    The bytes are FIMO's to judge, not this reader's: a name in Latin-1 is a
+    FASTA FIMO scans, so a byte that is not UTF-8 is carried through
+    (surrogateescape) and written back unchanged by `split_fasta`. A leading
+    UTF-8 byte-order mark (a Windows "UTF-8 with BOM" file) is dropped, or the
+    first line reads as `\ufeff>s1`, not a header, and that record is lost.
     """
     records: list[tuple[str, str]] = []
     header: str | None = None
     seq: list[str] = []
-    with open(path) as fh:
+    with open(path, encoding="utf-8-sig", errors="surrogateescape") as fh:
         for line in fh:
             line = line.rstrip("\n")
             if line.startswith(">"):
@@ -106,19 +119,28 @@ def split_fasta(
     and is gone -- mutation testing showed it unreachable, and an unreachable
     guard reads as protection that is actually being provided by something else.
     """
+    return _write_chunks(_records_to_split(fasta, n_chunks), outdir, n_chunks)
+
+
+def _records_to_split(fasta: str | os.PathLike, n_chunks: int) -> list[tuple[str, str]]:
     if n_chunks < 1:
         raise ValueError(f"n_chunks must be >= 1, got {n_chunks}")
     records = _read_fasta_records(Path(fasta))
     if not records:
         raise ValueError(f"no FASTA records in {fasta}")
+    return records
 
+
+def _write_chunks(
+    records: list[tuple[str, str]], outdir: str | os.PathLike, n_chunks: int
+) -> list[Path]:
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for i in range(min(n_chunks, len(records))):
         part = records[i::n_chunks]
         p = outdir / f"chunk_{i}.fa"
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8", errors="surrogateescape") as fh:
             for h, s in part:
                 fh.write(f">{h}\n{s}\n")
         paths.append(p)
@@ -274,28 +296,130 @@ def merge_fimo_tsvs(parts: list[Path], merged: str | os.PathLike) -> Path:
     See the module docstring: the header is taken from the first part that HAS
     one, and a leading header line is stripped from every part -- not from
     "every part except the first", which is what breaks when part 0 is empty.
+
+    Rows are streamed, one line at a time: `fimo --text` has no hit cap, so the
+    merged table is unbounded. Every part is held open until the merge ends.
+    Bytes that are not UTF-8 (a Latin-1 sequence name) are copied unchanged.
     """
+    return _merge(parts, merged, None)
+
+
+def _merge(
+    parts: list[Path],
+    merged: str | os.PathLike,
+    keys: list[Callable[[str], tuple[int, int]]] | None,
+) -> Path:
+    """`merge_fimo_tsvs`; with `keys` (one per part), rows are merged in key
+    order instead of part order -- each part's rows already being in it."""
     merged = Path(merged)
     header: str | None = None
-    body: list[str] = []
-    for p in parts:
-        with open(p) as fh:
-            lines = fh.readlines()
-        if not lines:
-            continue  # an empty chunk contributes nothing, INCLUDING no header
-        first = lines[0]
-        # FIMO's --text header begins with the motif_id column name.
-        if first.startswith("motif_id") or first.startswith("#"):
-            if header is None:
-                header = first
-            body.extend(lines[1:])
+    bodies: list[tuple[int, Iterable[str]]] = []
+    with ExitStack() as stack:
+        for k, p in enumerate(parts):
+            fh = stack.enter_context(
+                open(p, encoding="utf-8", errors="surrogateescape")
+            )
+            lines = iter(fh)
+            first = next(lines, None)
+            if first is None:
+                continue  # an empty chunk contributes nothing, INCLUDING no header
+            # FIMO's --text header begins with the motif_id column name.
+            if first.startswith("motif_id") or first.startswith("#"):
+                if header is None:
+                    header = first
+                body: Iterable[str] = lines
+            else:
+                body = chain([first], lines)
+            bodies.append((k, body))
+        if keys is None:
+            rows: Iterator[str] = chain.from_iterable(b for _, b in bodies)
         else:
-            body.extend(lines)
-    with open(merged, "w") as out:
-        if header is not None:
-            out.write(header)
-        out.writelines(body)
+            keyed = (_keyed(keys[k], b) for k, b in bodies)
+            rows = (line for _, line in heapq.merge(*keyed, key=itemgetter(0)))
+        with open(merged, "w", encoding="utf-8", errors="surrogateescape") as out:
+            if header is not None:
+                out.write(header)
+            out.writelines(rows)
     return merged
+
+
+def _keyed(
+    key: Callable[[str], tuple[int, int]], lines: Iterable[str]
+) -> Iterator[tuple[tuple[int, int], str]]:
+    for line in lines:
+        yield key(line), line
+
+
+# FIMO names a motif by the first word of its `MOTIF` line and a sequence by
+# the first word of its FASTA header; both split on ASCII whitespace.
+_MOTIF_LINE = re.compile(r"MOTIF[ \t]+([^ \t\r\n\v\f]+)")
+
+
+def _first_word(header: str) -> str:
+    words = header.encode("utf-8", "surrogateescape").split(None, 1)
+    return words[0].decode("utf-8", "surrogateescape") if words else ""
+
+
+def _motif_order(motifs: Path) -> dict[str, int]:
+    """Each motif ID's position in the motif file: the order FIMO scans them."""
+    order: dict[str, int] = {}
+    with open(motifs, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            m = _MOTIF_LINE.match(line)
+            if m:
+                order.setdefault(m.group(1), len(order))
+    return order
+
+
+def _scan_order(
+    motif_order: dict[str, int], names: list[str], chunk: int, n_chunks: int
+) -> Callable[[str], tuple[int, int]]:
+    """Sort key placing a row of chunk `chunk` where one `fimo --text` over the
+    whole FASTA would print it: by motif (motif-file order), then by record.
+
+    FIMO prints motif by motif, each over the records in input order, so a
+    chunk's rows are already in this order; the key only has to recover the
+    record's input index. The chunk's j-th record is input record
+    `chunk + j * n_chunks` (round-robin), and j is found from the row's
+    sequence name, searched forward from the previous row's record within one
+    motif. A motif the file does not name (not MEME text format) sorts after
+    every named one; nothing is dropped, only the order is then by record.
+    """
+    where: dict[str, list[int]] = {}
+    for j, name in enumerate(names):
+        where.setdefault(name, []).append(j)
+    unknown = len(motif_order)
+    state: list = [None, 0]  # the motif being read, the record reached in it
+
+    def key(line: str) -> tuple[int, int]:
+        cols = line.split("\t", 3)
+        motif, name = cols[0], cols[2] if len(cols) > 2 else ""
+        if motif != state[0]:
+            state[0], state[1] = motif, 0
+        js = where.get(name, ())
+        at = bisect_left(js, state[1])
+        if at < len(js):
+            state[1] = js[at]
+        return motif_order.get(motif, unknown), chunk + state[1] * n_chunks
+
+    return key
+
+
+def _checked_thresh(thresh: str | float) -> str:
+    """`thresh` as FIMO is given it, refused if FIMO would read it as zero.
+
+    FIMO takes `--thresh le-4` (a typo of 1e-4), `abc`, `0`, a negative or
+    `nan` as 0, exits 0 and reports no hit: "no motif occurs anywhere" from a
+    configuration slip. `not value > 0`, not `value <= 0`: NaN fails both. A
+    bool is refused too: float(True) is 1.0, but FIMO is handed "True".
+    """
+    try:
+        value = float(thresh)
+    except (TypeError, ValueError):
+        raise ValueError(f"thresh must be a positive number, got {thresh!r}") from None
+    if isinstance(thresh, bool) or not value > 0:
+        raise ValueError(f"thresh must be a positive number, got {thresh!r}")
+    return str(thresh)
 
 
 def run_fimo_parallel(
@@ -315,16 +439,35 @@ def run_fimo_parallel(
 
     A scan that raises leaves no `fimo.tsv` in `outdir`, not even an earlier
     run's.
+
+    The merged rows are in the order one `fimo --text` over the whole FASTA
+    prints them (motif by motif, records in input order), whatever `n_chunks`
+    is: it is a speed knob, not part of the result.
+
+    A `thresh` FIMO would read as 0, a missing motif file and a missing `fimo`
+    are refused before the FASTA is split or any FIMO is launched.
     """
     warnings.warn(NO_QVALUES_IN_TEXT_MODE, UserWarning, stacklevel=2)
-    outdir = Path(outdir)
+    outdir, motifs = Path(outdir), Path(motifs)
     outdir.mkdir(parents=True, exist_ok=True)
     merged = outdir / "fimo.tsv"
     merged.unlink(missing_ok=True)  # an earlier run's table is not this run's
-    chunks = split_fasta(fasta, outdir, n_chunks)
-
+    thresh = _checked_thresh(thresh)
+    if not motifs.is_file():
+        raise FileNotFoundError(f"motif file does not exist: {motifs}")
+    records = _records_to_split(fasta, n_chunks)
+    # Looked up before the chunks are written: a missing fimo costs no copy of
+    # the FASTA on disk.
     fimo_exe = str(find_tool("fimo", meme_bin))
+    chunks = _write_chunks(records, outdir, n_chunks)
+    order = _motif_order(motifs)
+    keys = []
+    for i in range(len(chunks)):
+        names = [_first_word(h) for h, _ in records[i::n_chunks]]
+        keys.append(_scan_order(order, names, i, n_chunks))
+
     procs: list[tuple[subprocess.Popen, IO[str], Path]] = []
+    cmds: list[list[str]] = []
     drains: list[threading.Thread] = []
     try:
         for i, ch in enumerate(chunks):
@@ -335,24 +478,25 @@ def run_fimo_parallel(
             # this iteration. It is closed in the collection loop below, after
             # the child is reaped -- or in the handler, if anything raises first.
             fh = open(o, "w")  # noqa: SIM115
+            cmd = [fimo_exe, "--text", "--thresh", thresh, str(motifs), str(ch)]
             try:
-                p = subprocess.Popen(
-                    [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(ch)],
-                    stdout=fh,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
+                # Bytes, decoded below: FIMO's stderr echoes input bytes, which
+                # need not be UTF-8 ("Warning: \xe9 is not a valid character"),
+                # and a strict decode raised from inside communicate() for a
+                # scan FIMO accepted.
+                p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.PIPE, text=False)
             except BaseException:
                 fh.close()
                 raise
             procs.append((p, fh, o))
+            cmds.append(cmd)
 
         # Every chunk's stderr pipe is drained at once, one thread per chunk.
         # FIMO writes ~70 bytes of stderr per motif AS IT SCANS, so drained one
         # chunk at a time, a pipe fills past ~900 motifs and its chunk blocks
         # mid-scan until every chunk before it has finished. An exception a
         # drain caught (Ctrl-C included) is re-raised here, in the caller.
-        errs: list[str | None] = [None] * len(procs)
+        errs: list[bytes | None] = [None] * len(procs)
         done: queue.SimpleQueue = queue.SimpleQueue()
 
         def drain(k: int, p: subprocess.Popen) -> None:
@@ -377,13 +521,16 @@ def run_fimo_parallel(
 
         failures = []
         outs: list[Path] = []
-        for (p, fh, o), err in zip(procs, errs, strict=True):
+        for (p, fh, o), err, cmd in zip(procs, errs, cmds, strict=True):
             fh.close()
             if p.returncode != 0:
                 # Collect every failure before raising. The source raised on the
                 # first, leaving the remaining children running and unwaited.
+                # The command names the chunk's input, so it can be re-run.
+                stderr = (err or b"").decode("utf-8", "backslashreplace")
                 failures.append(
-                    f"{o.name} (rc={p.returncode}): {(err or '').strip()[-400:]}"
+                    f"{o.name} (rc={p.returncode}): {stderr.strip()[-400:]}\n"
+                    f"    command: {' '.join(cmd)}"
                 )
             else:
                 outs.append(o)
@@ -396,7 +543,7 @@ def run_fimo_parallel(
     if failures:
         raise FimoError("FIMO chunk(s) failed:\n  " + "\n  ".join(failures))
 
-    return merge_fimo_tsvs(outs, merged)
+    return _merge(outs, merged, keys)
 
 
 def build_feature_matrix(
@@ -420,7 +567,11 @@ def build_feature_matrix(
     written for; it is worth knowing before feeding the matrix to something that
     treats 0 as a magnitude.
     """
-    gene_ids, motif_ids = list(gene_ids), list(motif_ids)
+    # A bare string is one ID, not one per character (as `verify_tools` reads
+    # a bare tool name): list("g1") is the genes "g" and "1".
+    gene_ids, motif_ids = (
+        [ids] if isinstance(ids, str) else list(ids) for ids in (gene_ids, motif_ids)
+    )
     # IDs are matched as text: FIMO's columns are the FASTA and MOTIF names as
     # written, and a caller's IDs may be numbers read from a label file. Each id
     # maps to EVERY position it holds: a repeated id is the same gene or motif
