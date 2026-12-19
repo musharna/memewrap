@@ -224,15 +224,7 @@ _STDOUT = {"streme": "", "sea": _SEA_TABLE, "ame": _AME_TABLE}
             ),
         ),
         pytest.param(_sea_call, id="sea"),
-        pytest.param(
-            _ame_call,
-            id="ame",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="run_ame(extra='--verbosity=1') splices list(extra): "
-                "13 one-character argv entries reach AME before the inputs",
-            ),
-        ),
+        pytest.param(_ame_call, id="ame"),
     ],
 )
 def test_extra_as_one_string_is_refused_or_kept_as_one_token(

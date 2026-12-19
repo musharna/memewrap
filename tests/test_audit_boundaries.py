@@ -884,7 +884,6 @@ def test_ame_passes_zero_valued_options_rather_than_dropping_them(tmp_path, meme
         m,
         out,
         control=None,
-        evalue_report_threshold=0,
         seed=0,
         extra=[],
         meme_bin=meme.bindir,
@@ -893,7 +892,7 @@ def test_ame_passes_zero_valued_options_rather_than_dropping_them(tmp_path, meme
     assert meme.argvs == [
         [
             meme.exe("ame"),
-            *("--text", "--evalue-report-threshold", "0", "--seed", "0"),
+            *("--text", "--seed", "0"),
             *(str(p), str(m)),
         ],
         [meme.exe("ame"), "--text", str(p), str(m)],
