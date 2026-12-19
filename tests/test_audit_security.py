@@ -473,12 +473,6 @@ def test_a_failed_streme_with_latin1_stderr_is_a_StremeError_and_leaves_no_table
     assert (got, left) == (StremeError, [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_sea decodes stdout strictly; a motif alt-ID with a latin-1 byte "
-    "turns SEA's exit-0 table into UnicodeDecodeError",
-)
 def test_sea_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_locale):
     p = _fasta(tmp_path / "p.fa")
     m = _meme_db(tmp_path / "m.meme")
@@ -491,12 +485,6 @@ def test_sea_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_
     assert read_sea(tsv)["ID"].tolist() == ["PLANTED1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_ame decodes stdout strictly; a motif alt-ID with a latin-1 byte "
-    "turns AME's exit-0 table into UnicodeDecodeError",
-)
 def test_ame_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_locale):
     p = _fasta(tmp_path / "p.fa")
     m = _meme_db(tmp_path / "m.meme")
