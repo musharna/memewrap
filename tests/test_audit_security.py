@@ -581,13 +581,6 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
     assert oc_a != oc_b, f"both comparisons wrote {oc_a}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo(text=True) opens its fixed-name temp file .<name>.part "
-    "with open('w'), following a symlink planted there: FIMO's output "
-    "overwrites the link's target (needs write access to out_tsv's directory)",
-)
 def test_run_fimo_text_does_not_write_through_a_symlink_at_its_part_file(
     tmp_path, fake
 ):

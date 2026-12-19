@@ -499,16 +499,7 @@ def _scan(tmp_path, meme, plants, motif, mode) -> Path:
             Relabel({**BASE_GENES, "g1": "NA"}, "M1", "text"),
             id="sequence-named-NA",
         ),
-        pytest.param(
-            Relabel(BASE_GENES, "#1", "oc"),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="run_fimo --oc (fimo.py:210) strips every line starting with "
-                "'#', so a motif named '#1' loses all its hit rows",
-            ),
-            id="hash-motif-oc-mode",
-        ),
+        pytest.param(Relabel(BASE_GENES, "#1", "oc"), id="hash-motif-oc-mode"),
     ],
     ids=lambda c: f"{c.mode}-{c.motif}" if isinstance(c, Relabel) else None,
 )

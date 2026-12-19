@@ -929,8 +929,10 @@ FIMO_ZERO_THRESHOLDS = ["le-4", "abc", 0, -1e-4, math.nan]
 
 @pytest.mark.xfail(
     strict=True,
-    raises=DID_NOT_RAISE,
-    reason="run_fimo passes a thresh FIMO reads as 0; the scan returns 'no hits'",
+    raises=ValueError,
+    reason="run_fimo now refuses a thresh FIMO reads as 0, but this test's "
+    "'Today:' block still asserts the old 'no hits' result for those same "
+    "thresholds, so it stops there; drop that block, then this marker",
 )
 def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
     env, meme_bin, inputs, tmp_path
@@ -990,11 +992,6 @@ def test_run_fimo_parallel_refuses_a_threshold_fimo_reads_as_zero(
     assert env.calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="run_fimo passes max_stored_scores < 1, which FIMO ignores: no cap at all",
-)
 def test_run_fimo_refuses_a_max_stored_scores_below_one(
     env, meme_bin, inputs, tmp_path
 ):

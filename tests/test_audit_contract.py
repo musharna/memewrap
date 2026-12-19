@@ -584,12 +584,6 @@ def test_a_fimo_rerun_that_writes_no_table_raises_instead_of_returning_the_last(
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo raises FileNotFoundError / MemeToolNotFound before it "
-    "removes out_tsv, so the earlier run's table survives a run that raised, "
-    "against 'A run that raises leaves nothing at out_tsv'",
-)
 @pytest.mark.parametrize("cause", ["missing FASTA", "missing tool"])
 def test_a_fimo_run_that_raises_before_launch_leaves_nothing_at_out_tsv(
     tmp_path, meme_bin, fake_run, cause
