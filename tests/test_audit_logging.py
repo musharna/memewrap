@@ -481,14 +481,6 @@ def test_the_command_in_a_failure_message_is_the_argv_that_ran(
         assert shlex.split(_command_line(str(e.value))) == fake.argvs[-1], d.name
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "fimo.py:305 a failed chunk is reported as 'fimo_<i>.txt (rc=N)' only: "
-        "no command, no input chunk path, no directory"
-    ),
-)
 def test_a_failed_chunk_names_the_command_that_failed(tmp_path, fake, monkeypatch):
     """`run_fimo` reports `command: ...` on failure; a failed chunk of the
     parallel scan reports only its output file's basename, which neither

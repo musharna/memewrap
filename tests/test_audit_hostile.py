@@ -666,13 +666,6 @@ def test_fimo_oc_failing_on_a_latin1_fasta_raises_FimoError_with_its_reason(
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_fimo_parallel: split_fasta, the Popen stderr pipe and "
-    "merge_fimo_tsvs all decode as strict UTF-8; a Latin-1 FASTA FIMO accepts "
-    "crashes",
-)
 def test_fimo_parallel_scan_of_a_latin1_fasta_returns_its_hits(tmp_path, fake):
     _, _, m = _inputs(tmp_path / "in")
     fasta = tmp_path / "in" / "latin.fa"

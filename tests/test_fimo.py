@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from conftest import PLANTED_MOTIF, requires_meme
+from conftest import DECOY_MOTIF, PLANTED_MOTIF, requires_meme
 from memewrap.fimo import (
     NO_QVALUES_IN_TEXT_MODE,
     FimoError,
@@ -782,9 +782,9 @@ def test_the_default_parallel_scan_is_four_text_chunks_merged_under_one_header(
         for ch in (out / f"chunk_{i}.fa" for i in range(4))
     ]
     assert merged == out / "fimo.tsv"
-    # Chunk order (1, 2, then 3 which is s3, s7 -- no carrier), rows in chunk.
+    # Chunks hold (s0 s4 s8) (s1 s5 s9) (s2 s6) (s3 s7); rows in input order.
     assert merged.read_text() == (
-        REAL_FIMO_HEADER + _hit_row(1) + _hit_row(5) + _hit_row(9) + _hit_row(2)
+        REAL_FIMO_HEADER + _hit_row(1) + _hit_row(2) + _hit_row(5) + _hit_row(9)
     )
     assert (out / "fimo_0.txt").read_text() == ""
 
@@ -800,7 +800,7 @@ def test_parallel_options_reach_every_chunk_in_a_new_or_existing_outdir(
                 fa, db, out, n_chunks=2, thresh=0.5, meme_bin=fake_popen.exe.parent
             )
         assert merged.read_text() == (
-            REAL_FIMO_HEADER + _hit_row(0) + _hit_row(2) + _hit_row(1)
+            REAL_FIMO_HEADER + _hit_row(0) + _hit_row(1) + _hit_row(2)
         )
     one_run = [
         [str(fake_popen.exe), "--text", "--thresh", "0.5", str(db), str(ch)]
@@ -828,11 +828,14 @@ def test_every_failed_chunk_is_reported_with_the_end_of_its_stderr(
         pytest.raises(FimoError) as e,
     ):
         run_fimo_parallel(fa, db, out, meme_bin=fake_popen.exe.parent)
+    cmd = [" ".join(a) for a in fake_popen.argvs]
     assert str(e.value) == (
         "FIMO chunk(s) failed:\n"
         f"  fimo_1.txt (rc=1): {REAL_FIMO_FAIL_STDERR.strip()}\n"
+        f"    command: {cmd[1]}\n"
         f"  fimo_2.txt (rc=1): {'y' * 400}\n"
-        "  fimo_3.txt (rc=2): "
+        f"    command: {cmd[2]}\n"
+        f"  fimo_3.txt (rc=2): \n    command: {cmd[3]}"
     )
     assert len(fake_popen.argvs) == 4, "every chunk is launched and waited for"
     assert not (out / "fimo.tsv").exists()
@@ -902,6 +905,48 @@ def test_fimo_finds_the_planted_motif_across_chunks(tmp_path, small_fasta, motif
     assert found == expected, f"missing sequences: {sorted(expected - found)}"
 
     assert df["matched_sequence"].str.contains(PLANTED_MOTIF).any()
+
+
+@requires_meme
+@pytest.mark.meme
+def test_real_parallel_scan_is_the_single_process_scan_for_every_n_chunks(
+    tmp_path, enrichment_db
+):
+    """Real FIMO prints motif by motif, each over the records in input order.
+    Chunks are dealt round-robin, so concatenated chunk by chunk they gave a
+    different file for every n_chunks; merged, they must give exactly the bytes
+    of one `fimo --text` over the whole FASTA. Two motifs, so the order across
+    motifs is checked as well as across records."""
+    from memewrap.tools import find_tool
+
+    rng = np.random.default_rng(11)
+    recs = []
+    for i in range(11):
+        seq = "".join(rng.choice(list("ACGT"), size=40))
+        if i % 3 != 2:
+            seq = seq[:5] + PLANTED_MOTIF + seq[13:]
+        if i % 2:
+            seq = seq[:25] + DECOY_MOTIF + seq[33:]
+        recs.append(f">r{i} record {i}\n{seq}\n")
+    fa = tmp_path / "two_motifs.fa"
+    fa.write_text("".join(recs))
+    serial = _REAL_RUN(
+        [str(find_tool("fimo")), "--text", "--thresh", "1e-4", str(enrichment_db),
+         str(fa)],
+        capture_output=True,
+        check=True,
+    ).stdout  # fmt: skip
+    rows = serial.decode().splitlines()[1:]
+    # Precondition: both motifs hit, interleaved across records.
+    assert [r.split("\t")[0] for r in rows].count("DECOY1") >= 2
+    assert [r.split("\t")[0] for r in rows].count("PLANTED1") >= 2
+
+    for n in (1, 2, 3, 4, 11, 16):
+        with pytest.warns(UserWarning, match="q-value"):
+            merged = run_fimo_parallel(
+                fa, enrichment_db, tmp_path / f"n{n}", n_chunks=n, thresh="1e-4"
+            )
+        assert merged.read_bytes() == serial, f"n_chunks={n}"
 
 
 @requires_meme
@@ -1438,7 +1483,10 @@ def test_a_chunk_with_a_lot_to_say_on_stderr_does_not_wait_for_the_chunks_before
     with pytest.warns(UserWarning, match="q-value"), pytest.raises(FimoError) as e:
         run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=fake_popen.exe.parent)
     tail = ("x" * 400 + "FATAL: tail")[-400:]
-    assert str(e.value) == f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {tail}"
+    assert str(e.value) == (
+        f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {tail}\n"
+        f"    command: {' '.join(fake_popen.argvs[-1])}"
+    )
 
 
 def test_a_gene_or_motif_listed_twice_gets_its_scores_in_every_position(tmp_path):
