@@ -272,11 +272,6 @@ def test_find_verify_require_return_the_documented_shapes(meme_bin):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="find_tool(meme_bin='') searches the current working directory "
-    "(Path('') is '.'), while an empty MEME_BIN is treated as unset",
-)
 def test_an_empty_meme_bin_is_unset_like_an_empty_MEME_BIN(tmp_path, monkeypatch):
     cwd = tmp_path / "cwd"
     cwd.mkdir()

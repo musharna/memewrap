@@ -6,6 +6,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **An empty `meme_bin` argument is unset, like an empty `MEME_BIN`.** `meme_bin=""`
+  was read as `Path("")`, which is the current directory, so `find_tool`,
+  `verify_tools`, `require_tools` and every `run_*` wrapper used a `streme` (or
+  `fimo`, ...) found in whatever directory the process ran in before trying
+  `MEME_BIN` or PATH. A caller passing `cfg.get("meme_bin", "")` ran a binary planted
+  in its data directory. `meme_bin=""` now falls back to `MEME_BIN`, then PATH. To
+  search the current directory, pass `meme_bin="."`.
+- **`find_tool` names a candidate it rejected instead of reporting the tool
+  "not found".** A `streme` in `meme_bin` that exists but cannot be run (a failed
+  download saved with mode 0644, or a directory of that name) was reported as
+  "not found (searched: DIR, PATH)", which sends the reader to a directory that
+  plainly holds the file. The message is now
+  `MEME-suite tool 'streme' rejected: DIR/streme exists but is not executable (...)`,
+  or `... is a directory, not an executable (...)`. It is still a
+  `MemeToolNotFound`. The message for a tool that is truly absent is unchanged.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but

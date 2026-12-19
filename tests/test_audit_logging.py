@@ -522,14 +522,6 @@ def test_a_failed_chunk_names_the_command_that_failed(tmp_path, fake, monkeypatc
         assert run_fimo_parallel(fa, t, out, meme_bin=fake.bindir).is_file()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "tools.py:94 an existing but non-executable candidate is reported as "
-        "'not found', without naming the file it rejected or why"
-    ),
-)
 def test_a_rejected_non_executable_tool_is_named_not_reported_missing(
     tmp_path, monkeypatch
 ):

@@ -270,7 +270,8 @@ def test_tool_lookup_messages_are_pinned_whole(tmp_path, monkeypatch):
     with pytest.raises(MemeToolNotFound) as e:
         find_tool("fimo", d)
     assert str(e.value) == (
-        f"MEME-suite tool 'fimo' not found (searched: {d}, PATH). Point at the "
+        f"MEME-suite tool 'fimo' rejected: {d / 'fimo'} exists but is not "
+        f"executable (searched: {d}, PATH). Point at the "
         "install with the MEME_BIN environment variable or the meme_bin= "
         "argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
     )
