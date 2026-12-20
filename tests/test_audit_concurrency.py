@@ -166,11 +166,6 @@ def _null_targets(tmp_path: Path, shared_dir: bool) -> tuple[Path, Path, Path]:
     return query, t0, t1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "concurrent calls on targets in one directory read each other's tomtom.tsv",
-)
 def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     tmp_path, monkeypatch
 ):
@@ -215,11 +210,6 @@ def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so a "
-    "second target in the same directory overwrites the first's tomtom.tsv",
-)
 def test_sequential_match_counts_keep_each_targets_table_on_disk(tmp_path, monkeypatch):
     """match_count's docstring: the default outdir is named for the target 'so
     repeated calls with one query and many targets do not overwrite each other'.
@@ -267,11 +257,6 @@ def _pool_match_count(args):
     reason="needs the fork start method to inherit the patched subprocess.run",
 )
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "Pool workers on targets in one directory read each other's tomtom.tsv",
-)
 def test_a_pool_of_match_counts_on_targets_in_one_directory_stays_separate(
     tmp_path, monkeypatch
 ):
@@ -348,11 +333,6 @@ class RacingFimo:
         return _REAL_RUN(_stub(text), **kwargs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc work dir is keyed on out_tsv's stem, so concurrent "
-    "scans to hits.tsv and hits.txt in one directory read each other's hits",
-)
 def test_concurrent_oc_scans_into_one_directory_keep_their_own_hits(
     tmp_path, monkeypatch
 ):
@@ -429,11 +409,6 @@ class _FullDisk:
         return False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc mode copies fimo.tsv straight into out_tsv, so a copy "
-    "that fails part-way leaves a partial table there",
-)
 def test_an_oc_copy_that_fails_part_way_leaves_nothing_at_out_tsv(
     tmp_path, monkeypatch
 ):
@@ -711,11 +686,6 @@ def _streme_txt(primary: Path) -> str:
     return f"MEME version 5.5.9\n\nMOTIF 1-{primary.stem} STREME-1\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_streme interrupted after STREME truncated streme.txt leaves that "
-    "0-byte streme.txt in outdir",
-)
 def test_an_interrupted_streme_run_leaves_no_streme_txt(tmp_path, monkeypatch):
     """run_streme's docstring: 'Once STREME is launched, a run that raises
     leaves no streme.txt in outdir'. Its own comment (streme.py:154-155) says
@@ -803,11 +773,6 @@ SEA_TABLE = SEA_HEADER + SEA_ROW
 TEMPLATE_FATAL = "FATAL: Template does not contain data section.\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea --oc leaves the header-only sea.tsv SEA wrote before exiting 1, "
-    "which read_sea reads as 'nothing enriched'",
-)
 def test_a_failed_oc_sea_run_leaves_no_table_for_a_retry_to_find(tmp_path, monkeypatch):
     """sea.py's own docstring: bioconda SEA 5.5.9 under --oc 'exits 1 ... and
     leaves a header-only sea.tsv behind -- which is indistinguishable from

@@ -407,7 +407,9 @@ def test_streme_and_sea_take_dash_leading_paths_as_option_values(
     p, c = _fasta(tmp_path / "-p.fa"), _fasta(tmp_path / "-c.fa")
     m = _meme_db(tmp_path / "-m.meme")
     assert run_streme(p.name, c.name, "so") == Path("so/streme.txt")
-    assert fake.argvs("streme")[-1][:4] == ["--p", "-p.fa", "--n", "-c.fa"]
+    # STREME hands --n on to fasta-get-markov, which reads "-c.fa" as an
+    # option (test_audit_hostile), so run_streme sends it as "./-c.fa".
+    assert fake.argvs("streme")[-1][:4] == ["--p", "./-p.fa", "--n", "./-c.fa"]
     assert run_sea(p.name, m.name, "se") == Path("se/sea.tsv")
     assert fake.argvs("sea")[-1] == ["--text", "--p", "-p.fa", "--m", "-m.meme"]
 
@@ -466,12 +468,6 @@ def test_a_failed_streme_with_latin1_stderr_is_a_StremeError_and_leaves_no_table
     assert (got, left) == (StremeError, [])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_sea decodes stdout strictly; a motif alt-ID with a latin-1 byte "
-    "turns SEA's exit-0 table into UnicodeDecodeError",
-)
 def test_sea_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_locale):
     p = _fasta(tmp_path / "p.fa")
     m = _meme_db(tmp_path / "m.meme")
@@ -484,12 +480,6 @@ def test_sea_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_
     assert read_sea(tsv)["ID"].tolist() == ["PLANTED1"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_ame decodes stdout strictly; a motif alt-ID with a latin-1 byte "
-    "turns AME's exit-0 table into UnicodeDecodeError",
-)
 def test_ame_returns_the_table_when_a_motif_name_is_latin1(tmp_path, fake, utf8_locale):
     p = _fasta(tmp_path / "p.fa")
     m = _meme_db(tmp_path / "m.meme")
@@ -539,13 +529,6 @@ def test_run_fimo_never_deletes_an_input_given_as_out_tsv(tmp_path, fake, clobbe
     assert target.read_bytes() == before[clobbered]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's PARENT dir "
-    "name, so targets sharing a directory (dbs/a.meme, dbs/b.meme) all write "
-    "tomtom_vs_dbs and each overwrites the last one's detail",
-)
 def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory(
     tmp_path, fake
 ):
@@ -574,13 +557,6 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
     assert oc_a != oc_b, f"both comparisons wrote {oc_a}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo(text=True) opens its fixed-name temp file .<name>.part "
-    "with open('w'), following a symlink planted there: FIMO's output "
-    "overwrites the link's target (needs write access to out_tsv's directory)",
-)
 def test_run_fimo_text_does_not_write_through_a_symlink_at_its_part_file(
     tmp_path, fake
 ):

@@ -40,6 +40,10 @@ __all__ = ["TomtomError", "run_tomtom", "read_tomtom", "match_count"]
 # Motif IDs, copied from the MOTIF lines of the query and target files.
 _TOMTOM_TEXT_COLUMNS = frozenset({"Query_ID", "Target_ID"})
 
+# The file name STREME gives every run's motifs; it says nothing about which
+# run, so match_count's default outdir names such a target by its directory.
+_GENERIC_TARGET_NAME = "streme.txt"
+
 
 class TomtomError(RuntimeError):
     """TOMTOM exited non-zero. Carries its stderr."""
@@ -226,7 +230,11 @@ def match_count(
     one that decides the count.
 
     `outdir` defaults to a directory beside the query, named for the target, so
-    repeated calls with one query and many targets do not overwrite each other.
+    repeated calls with one query and many targets do not overwrite each other:
+    `tomtom_vs_<dir>_<stem>` for `<dir>/<stem>.meme`, and `tomtom_vs_<dir>` for
+    a STREME `<dir>/streme.txt`. Two queries in one directory against one
+    target share it, as do `streme.txt` targets whose directories share a
+    name; pass `outdir` for those.
     """
     for name, value in (("q_thresh", q_thresh), ("tomtom_thresh", tomtom_thresh)):
         # NaN is the one number unequal to itself. Every comparison with it is
@@ -241,10 +249,15 @@ def match_count(
         )
     query, target = Path(query), Path(target)
     if outdir is None:
-        # Name from the target's PARENT directory when the file itself is a
-        # generic `streme.txt` -- which it always is, so keying on the filename
-        # alone would collide for every target.
-        tag = target.parent.name or target.stem
+        # Name from the target's parent directory AND its file name. STREME
+        # always writes the generic `streme.txt`, so for that file the
+        # directory alone names the run; any other file name is part of the
+        # target's identity -- null sets saved side by side as
+        # nulls/null_1.meme, nulls/null_2.meme differ only in it.
+        parts = [target.parent.name]
+        if target.name != _GENERIC_TARGET_NAME:
+            parts.append(target.stem)
+        tag = "_".join(p for p in parts if p) or target.stem
         outdir = query.parent / f"tomtom_vs_{tag}"
 
     tsv = run_tomtom(

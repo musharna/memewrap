@@ -386,32 +386,12 @@ def test_a_failure_says_exit_command_and_stderr_and_no_secret_or_sequence(
     assert caplog.records == []
 
 
-_NO_STDERR = (
-    "the exit-0-but-no-output error drops the tool's stderr{and_cmd}, so the "
-    "only account of why the tool wrote nothing is discarded"
-)
-
-
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param(
-            "streme",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="streme.py:171 " + _NO_STDERR.format(and_cmd=" and command"),
-            ),
-        ),
+        "streme",
         "tomtom",
-        pytest.param(
-            "fimo_oc",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="fimo.py:205 " + _NO_STDERR.format(and_cmd=""),
-            ),
-        ),
+        "fimo_oc",
         "sea",
         "ame",
     ],
@@ -515,14 +495,6 @@ def test_a_failed_chunk_names_the_command_that_failed(tmp_path, fake, monkeypatc
         assert run_fimo_parallel(fa, t, out, meme_bin=fake.bindir).is_file()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "tools.py:94 an existing but non-executable candidate is reported as "
-        "'not found', without naming the file it rejected or why"
-    ),
-)
 def test_a_rejected_non_executable_tool_is_named_not_reported_missing(
     tmp_path, monkeypatch
 ):

@@ -544,6 +544,7 @@ def test_streme_every_ending_in_turn_over_one_outdir(tmp_path, meme_bin, fake_ru
         run_streme(p, c, out, meme_bin=meme_bin)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(argv)}\n  stderr: "
     )
 
     for raised in (OSError(8, "Exec format error"), KeyboardInterrupt()):
@@ -659,11 +660,6 @@ def test_match_count_refusal_leaves_the_previous_comparison_and_launches_nothing
     assert sorted(f.name for f in auto.iterdir()) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "targets sharing a directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_keeps_each_targets_table_when_targets_share_a_directory(
     tmp_path, meme_bin, fake_run
 ):

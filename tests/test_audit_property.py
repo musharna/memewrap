@@ -499,16 +499,7 @@ def _scan(tmp_path, meme, plants, motif, mode) -> Path:
             Relabel({**BASE_GENES, "g1": "NA"}, "M1", "text"),
             id="sequence-named-NA",
         ),
-        pytest.param(
-            Relabel(BASE_GENES, "#1", "oc"),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="run_fimo --oc (fimo.py:210) strips every line starting with "
-                "'#', so a motif named '#1' loses all its hit rows",
-            ),
-            id="hash-motif-oc-mode",
-        ),
+        pytest.param(Relabel(BASE_GENES, "#1", "oc"), id="hash-motif-oc-mode"),
     ],
     ids=lambda c: f"{c.mode}-{c.motif}" if isinstance(c, Relabel) else None,
 )
@@ -776,13 +767,6 @@ def test_match_count_does_not_depend_on_what_the_motifs_are_called(
         ("obs/streme.txt", ["null_1/streme.txt", "null_2/streme.txt"]),
         pytest.param(
             ("q.meme", ["dbs/jaspar.meme", "dbs/hocomoco.meme"]),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="match_count's default outdir (tomtom.py:191-192) is named for "
-                "the target's directory only, so two targets in one directory share "
-                "it and the second comparison deletes the first's tomtom.tsv",
-            ),
             id="two-targets-in-one-directory",
         ),
         pytest.param(
@@ -970,12 +954,6 @@ FAILURES = [
         Reply(stderr="FATAL: Template does not contain data section.\n",
               returncode=1, oc_files={"sea.tsv": SEA_HEADER + SEA_TRAILER}),
         "sea exited 1",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason="run_sea(text=False) (sea.py:223-228) raises on a failed SEA "
-            "but leaves the header-only sea.tsv it wrote, which read_sea reads "
-            "as 'nothing enriched'",
-        ),
         id="sea-oc-header-only-then-exit-1",
     ),
     pytest.param(
