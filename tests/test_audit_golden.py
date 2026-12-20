@@ -393,7 +393,10 @@ def test_run_tomtom_argv_table_and_both_failure_messages(tmp_path, fake, bindir)
     fake.returncode, fake.stderr = 0, ""
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, t1, out, meme_bin=bindir)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {' '.join(fake.argvs[-1])}\n  stderr: "
+    )
     assert fake.argvs[-1] == [
         str(bindir / "tomtom"),
         *("-oc", str(out), "-thresh", "0.5", "-dist", "ed", "-min-overlap", "4"),

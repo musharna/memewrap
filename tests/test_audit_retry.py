@@ -271,11 +271,6 @@ def test_tomtom_a_targets_list_survives_a_retry_unchanged(tmp_path, fake_run):
     assert fake_run.argvs[0][-3:] == [str(q), str(targets[0]), str(targets[1])]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_tomtom leaves the tomtom.tsv a failing TOMTOM wrote, though its "
-    "docstring says a run that raises leaves none",
-)
 def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
     tmp_path, fake_run
 ):

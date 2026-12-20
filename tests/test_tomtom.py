@@ -438,7 +438,10 @@ def test_a_zero_exit_without_a_table_is_an_error(tmp_path, fake_tomtom):
     fake_tomtom.table = None
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, t, out, meme_bin=bindir)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {' '.join(fake_tomtom.argvs[-1])}\n  stderr: "
+    )
 
     fake_tomtom.table = REAL_TT_SELF_TSV
     assert run_tomtom(q, t, out, meme_bin=bindir) == out / "tomtom.tsv"
@@ -470,7 +473,10 @@ def test_a_run_that_raises_leaves_no_table_in_outdir(tmp_path, fake_tomtom):
     fake_tomtom.table = None
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, t, out, meme_bin=bindir)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {' '.join(fake_tomtom.argvs[-1])}\n  stderr: "
+    )
     assert sorted(p.name for p in out.iterdir()) == []
 
 

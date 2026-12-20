@@ -24,6 +24,7 @@ from both query and target.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import subprocess
@@ -34,7 +35,7 @@ import pandas as pd
 from ._table import csv_options
 from .tools import find_tool
 
-__all__ = ["TomtomError", "run_tomtom", "match_count"]
+__all__ = ["TomtomError", "run_tomtom", "read_tomtom", "match_count"]
 
 # Motif IDs, copied from the MOTIF lines of the query and target files.
 _TOMTOM_TEXT_COLUMNS = frozenset({"Query_ID", "Target_ID"})
@@ -71,9 +72,20 @@ def run_tomtom(
         no_ssc: pass `-no-ssc` (disable small-sample correction).
 
     A run that raises leaves no tomtom.tsv in `outdir`: one from an earlier run
-    there is removed before TOMTOM starts. TOMTOM's other outputs
-    (tomtom.html, tomtom.xml) are left as they are.
+    there is removed before anything else is checked, and one this run's TOMTOM
+    wrote is removed if it then fails. TOMTOM's other outputs (tomtom.html,
+    tomtom.xml) are left as they are.
     """
+    outdir = Path(outdir)
+    tsv = outdir / "tomtom.tsv"
+    # First, before any check can raise: a failed run leaves -oc as it found
+    # it, so an earlier run's table would outlive this run -- read as this
+    # run's matches, and answering the wrote-no-table check below for a run
+    # that wrote none. An `outdir` that is not a directory holds no table; the
+    # mkdir below reports it, after the input checks, as before.
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        tsv.unlink()
+
     query = Path(query)
     if not query.is_file():
         raise FileNotFoundError(f"query motif file does not exist: {query}")
@@ -87,9 +99,7 @@ def run_tomtom(
         if not t.is_file():
             raise FileNotFoundError(f"target motif file does not exist: {t}")
 
-    outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    tsv = outdir / "tomtom.tsv"
 
     cmd = [str(find_tool("tomtom", meme_bin)), "-oc", str(outdir)]
     if no_ssc:
@@ -101,25 +111,52 @@ def run_tomtom(
         dist,
         "-min-overlap",
         str(min_overlap),
-        str(query),
-        *[str(t) for t in target_list],
+        _positional(query),
+        *[_positional(t) for t in target_list],
     ]
 
-    # A failed TOMTOM leaves -oc as it found it, so an earlier run's table
-    # would outlive this run: read as this run's matches, and answering the
-    # wrote-no-table check below for a run that wrote none.
-    tsv.unlink(missing_ok=True)
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise TomtomError(
-            f"tomtom exited {proc.returncode}\n"
-            f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
+    try:
+        # TOMTOM quotes the motif file paths in its diagnostics byte for byte,
+        # and they need not be UTF-8. A strict decode raised UnicodeDecodeError
+        # from inside subprocess.run, losing TOMTOM's complaint;
+        # backslashreplace spells such a byte out (`\xe9`), as in run_streme.
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="backslashreplace",
+            check=False,
         )
+        stderr = proc.stderr.strip()[-2000:]
+        if proc.returncode != 0:
+            raise TomtomError(
+                f"tomtom exited {proc.returncode}\n"
+                f"  command: {' '.join(cmd)}\n"
+                f"  stderr: {stderr}"
+            )
+    except BaseException:
+        # TOMTOM writes tomtom.tsv before its HTML; a run that fails (or is
+        # interrupted) after the table must not leave it to be read as a result.
+        tsv.unlink(missing_ok=True)
+        raise
 
     if not tsv.is_file():
-        raise TomtomError(f"tomtom exited 0 but wrote no tomtom.tsv in {outdir}")
+        # Exit 0 and no table: stderr is the only account of why.
+        raise TomtomError(
+            f"tomtom exited 0 but wrote no tomtom.tsv in {outdir}\n"
+            f"  command: {' '.join(cmd)}\n"
+            f"  stderr: {stderr}"
+        )
     return tsv
+
+
+def _positional(path: Path) -> str:
+    """`path` as a TOMTOM positional argument. TOMTOM has no `--`, so a relative
+    path starting with "-" would be parsed as an option (a target named
+    `-evalue` turns -thresh into an E-value threshold); `./` makes it a file."""
+    s = str(path)
+    return f"./{s}" if s.startswith("-") else s
 
 
 def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
@@ -147,7 +184,11 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
     phantom row is absent -- the behaviour is what matters, and pandas' handling
     of it is a dependency detail that could change.
     """
-    with open(tsv) as fh:
+    # UTF-8 with surrogateescape, not the locale codec: TOMTOM copies motif IDs
+    # and, in the trailer, the -oc directory and motif file paths byte for
+    # byte, and they need not be UTF-8. A byte that does not decode survives as
+    # a stand-in character instead of raising UnicodeDecodeError.
+    with open(tsv, encoding="utf-8", errors="surrogateescape") as fh:
         rows = [line for line in fh if "\t" in line]
     columns = rows[0].rstrip("\r\n").split("\t") if rows else []
     return pd.read_csv(

@@ -341,12 +341,6 @@ def test_streme_failure_quoting_a_non_utf8_path_is_a_StremeError(tmp_path, fake_
     assert sorted(x.name for x in out.iterdir()) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_tomtom decodes TOMTOM's stderr as strict UTF-8, so a diagnostic "
-    "quoting a non-UTF-8 query path raises UnicodeDecodeError, not TomtomError",
-)
 def test_tomtom_failure_quoting_a_non_utf8_path_is_a_TomtomError(tmp_path, fake_meme):
     fake_meme.returncode = 1
     target = tmp_path / "planted.meme"
@@ -583,13 +577,6 @@ def test_fimo_text_mode_under_a_non_utf8_directory_is_byte_exact(tmp_path, fake_
         assert sorted(x.name for x in d.iterdir()) == ["db.meme", "hits.tsv", "in.fa"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="match_count reads tomtom.tsv through read_tomtom, which decodes it "
-    "strictly (open() in _table.read_meme_table); TOMTOM's provenance trailer quotes -oc and the motif paths, so a "
-    "SUCCESSFUL comparison under a non-UTF-8 directory raises UnicodeDecodeError",
-)
 def test_match_count_under_a_non_utf8_directory_counts(tmp_path, fake_meme):
     def writes(argv: list[str]) -> dict[Path, bytes]:
         oc = Path(argv[argv.index("-oc") + 1])
@@ -827,8 +814,9 @@ _LOCALE_CODEC = pytest.mark.xfail(
         "run_fimo",
         *(
             pytest.param(c, marks=_LOCALE_CODEC)
-            for c in ("split_fasta", "merge_fimo_tsvs", "read_tomtom")
+            for c in ("split_fasta", "merge_fimo_tsvs")
         ),
+        "read_tomtom",
     ],
 )
 def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):

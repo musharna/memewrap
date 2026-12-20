@@ -204,11 +204,6 @@ def test_every_exported_name_resolves_to_its_defining_modules_object():
     assert not hasattr(memewrap, "merge_fimo_tsvs")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="memewrap.tomtom.__all__ omits read_tomtom, which the package exports "
-    "from that module, so `from memewrap.tomtom import *` does not provide it",
-)
 def test_each_modules_all_lists_every_name_the_package_exports_from_it():
     # Positive control: every other module's __all__ covers what the package
     # re-exports from it. tomtom is last in OWNERS, so these all run first.
@@ -407,12 +402,6 @@ def test_run_tomtom_argv_for_one_target_and_for_a_list(tmp_path, meme_bin, fake_
     assert len(fake_run.argvs) == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_tomtom raises FileNotFoundError / MemeToolNotFound before it "
-    "removes <outdir>/tomtom.tsv, so the earlier run's table survives a run that "
-    "raised, against its docstring",
-)
 @pytest.mark.parametrize("cause", ["missing target", "missing tool"])
 def test_a_tomtom_run_that_raises_before_launch_leaves_no_earlier_table(
     tmp_path, meme_bin, fake_run, cause
