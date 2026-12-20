@@ -1033,7 +1033,7 @@ _STR_EXTRA = pytest.mark.xfail(
     [
         "streme",
         "sea",
-        pytest.param("ame", marks=_STR_EXTRA),
+        "ame",
     ],
 )
 def test_a_str_extra_is_refused_or_passed_whole(tmp_path, fake, wrapper):

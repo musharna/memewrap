@@ -6,6 +6,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_ame` returns an empty table when no motif passes the report threshold.**
+  AME 5.5.9 prints no header in that case, only a blank line and its provenance
+  trailer, and exits 0; `run_ame` raised `AmeError` ("exited 0 but produced no results
+  table"), although `read_ame`'s docstring promises an empty frame and `run_sea`
+  returns one for the same configuration. `ame.tsv` is now the columns every method
+  emits (`AME_DTYPES`) followed by AME's own output, and `read_ame` reads it as an empty
+  frame. Output that only looks like it (no trailer, or a line that is not a `#`
+  comment) still raises.
+- **`run_ame` refuses `evalue_report_threshold` <= 0 or NaN, and a str `extra`,
+  before launching AME.** AME 5.5.9 accepts a threshold of 0, -1 or `nan`, reports
+  nothing and exits 0, which reads as "nothing enriched". A str `extra` was split into
+  one argument per character (AME exits 1 with its usage). They now raise
+  `ValueError` and `TypeError`, as `run_sea` does for the same mistakes. Behaviour
+  change: `evalue_report_threshold=0` used to reach AME.
+- **A failed `run_ame` leaves no `ame.tsv`, including the one AME wrote itself.**
+  Under `--oc` (`text=False`), AME writes `<outdir>/ame.tsv` before it fails
+  (bioconda 5.5.9 leaves 0 bytes and exits 1 on its HTML template; a header-only file
+  reads as "nothing enriched"). It is now removed whenever `run_ame` does not return,
+  including when AME is killed or the call is interrupted. Behaviour change: until now
+  that file stayed in place, and this was documented as an open question. AME's other
+  files in `outdir` are not touched.
 - **`verify_meme_db` reports a path too long to stat as absent instead of raising.**
   It is documented "Does not raise", but on Python < 3.14 it checked the path with
   `Path.is_file()`, which re-raises every `OSError` except "no such file", so a name

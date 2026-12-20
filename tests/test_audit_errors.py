@@ -491,7 +491,7 @@ EXTRA_REFUSAL = {
         pytest.param(
             t,
             marks=()
-            if t in EXTRA_REFUSAL
+            if t in EXTRA_REFUSAL or t == "ame"
             else pytest.mark.xfail(
                 strict=True, raises=pytest.fail.Exception, reason=EXTRA_BUG
             ),
@@ -1179,14 +1179,6 @@ def test_an_ame_exit_zero_without_a_table_leaves_no_ame_tsv(tmp_path, meme):
     assert not left.exists(), f"a run that raised left ame.tsv = {left.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_ame(text=False): when AME exits non-zero it raises but leaves the "
-        "0-byte ame.tsv AME wrote in outdir"
-    ),
-)
 def test_a_failed_oc_run_of_ame_leaves_no_table(tmp_path, meme):
     """ame.py:149-154. Observed on bioconda MEME 5.5.9: `ame --oc` exits 1 with
     the broken-template FATAL and leaves a 0-byte ame.tsv (plus ame.html)."""

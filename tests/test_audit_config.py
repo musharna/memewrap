@@ -37,7 +37,6 @@ import pytest
 
 from memewrap import (
     AME_SHUFFLE,
-    AmeError,
     MemeToolNotFound,
     find_tool,
     match_count,
@@ -1007,11 +1006,6 @@ def test_run_fimo_refuses_a_max_stored_scores_below_one(
     assert env.calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AmeError,
-    reason="run_ame raises AmeError when no motif passes the report threshold",
-)
 def test_run_ame_with_no_motif_passing_the_threshold_is_an_empty_result(
     env, meme_bin, inputs, tmp_path
 ):
@@ -1034,11 +1028,6 @@ def test_run_ame_with_no_motif_passing_the_threshold_is_an_empty_result(
     assert set(AME_DTYPES) <= set(df.columns)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="run_ame launches AME with evalue_report_threshold <= 0 or NaN",
-)
 def test_run_ame_refuses_a_report_threshold_no_motif_can_pass(
     env, meme_bin, inputs, tmp_path
 ):
