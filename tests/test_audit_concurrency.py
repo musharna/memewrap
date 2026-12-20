@@ -773,11 +773,6 @@ SEA_TABLE = SEA_HEADER + SEA_ROW
 TEMPLATE_FATAL = "FATAL: Template does not contain data section.\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea --oc leaves the header-only sea.tsv SEA wrote before exiting 1, "
-    "which read_sea reads as 'nothing enriched'",
-)
 def test_a_failed_oc_sea_run_leaves_no_table_for_a_retry_to_find(tmp_path, monkeypatch):
     """sea.py's own docstring: bioconda SEA 5.5.9 under --oc 'exits 1 ... and
     leaves a header-only sea.tsv behind -- which is indistinguishable from

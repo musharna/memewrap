@@ -1045,14 +1045,6 @@ def test_sea_failures_carry_the_command_and_seas_complaint(tmp_path, meme):
     assert not (out / "sea.tsv").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_sea(text=False): when SEA exits non-zero it raises but leaves the "
-        "header-only sea.tsv SEA wrote, which read_sea reads as 'nothing enriched'"
-    ),
-)
 def test_a_failed_oc_run_of_sea_leaves_no_table(tmp_path, meme):
     """sea.py:223-228. Observed on bioconda MEME 5.5.9: `sea --oc` exits 1 with
     the broken-template FATAL and leaves sea.tsv = SEA_HEADER (116 bytes). The

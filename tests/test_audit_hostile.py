@@ -910,7 +910,6 @@ def test_run_ame_tests_inputs_whose_relative_names_start_with_a_dash(
     assert run_ame(i["-p"], i["-m"], "o2", **kw) == Path("o2/ame.tsv")
 
 
-@pytest.mark.xfail(strict=True, raises=SeaError, reason=f"run_sea: {_DASH}")
 def test_run_sea_uses_a_control_whose_relative_name_starts_with_a_dash(
     tmp_path, fake, monkeypatch
 ):

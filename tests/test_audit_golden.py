@@ -765,16 +765,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
 @pytest.mark.parametrize(
     "tool",
     [
-        pytest.param(
-            "sea",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="sea.py:223 run_sea(text=False) raises SeaError on a "
-                "non-zero exit but leaves the header-only sea.tsv SEA wrote, "
-                "which reads as 'nothing enriched'",
-            ),
-        ),
+        pytest.param("sea"),
         pytest.param(
             "ame",
             marks=pytest.mark.xfail(

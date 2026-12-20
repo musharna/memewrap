@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_sea(text=False)` no longer leaves a header-only `sea.tsv` behind when SEA
+  fails.** Under `--oc` SEA writes `sea.tsv` itself; the bioconda 5.5.9 build writes
+  the header, then exits 1 on its broken HTML template. `run_sea` raised `SeaError`
+  but left that file, which `read_sea` reads as "no motif enriched". The table is now
+  removed however the run ends (non-zero exit, a kill, Ctrl-C), so a run that raises
+  leaves no `sea.tsv`.
+- **`run_sea` accepts a control FASTA whose relative path starts with `-`.** SEA
+  passes the control on to `fasta-get-markov`, which read `-c.fa` as an unknown
+  option, so SEA exited 1. Such a path is now sent as `./-c.fa`; every other path is
+  sent unchanged.
 - **`run_fimo` keeps the hits of a motif whose ID starts with `#`.** The default
   (`--oc`) mode dropped every line of `fimo.tsv` starting with `#` as a comment, so
   every hit row of a motif named `#1` vanished and `build_feature_matrix` read "no

@@ -954,12 +954,6 @@ FAILURES = [
         Reply(stderr="FATAL: Template does not contain data section.\n",
               returncode=1, oc_files={"sea.tsv": SEA_HEADER + SEA_TRAILER}),
         "sea exited 1",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason="run_sea(text=False) (sea.py:223-228) raises on a failed SEA "
-            "but leaves the header-only sea.tsv it wrote, which read_sea reads "
-            "as 'nothing enriched'",
-        ),
         id="sea-oc-header-only-then-exit-1",
     ),
     pytest.param(
