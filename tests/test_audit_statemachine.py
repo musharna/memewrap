@@ -598,7 +598,10 @@ def test_run_tomtom_every_ending_in_turn_then_a_retry(tmp_path, meme_bin, fake_r
     fake.answer()
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, t, out, meme_bin=meme_bin)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {' '.join(argv)}\n  stderr: "
+    )
     assert sorted(f.name for f in out.iterdir()) == ["tomtom.html"]
 
     fake.answer(oc_files={"tomtom.tsv": TT_NO_MATCH})

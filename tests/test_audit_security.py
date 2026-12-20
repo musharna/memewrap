@@ -360,13 +360,6 @@ def test_pathlib_drops_the_dot_slash_a_caller_would_use_to_escape_a_dash():
     assert str(Path("/abs/-evalue")) == "/abs/-evalue"  # control: absolute survives
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_tomtom passes a query/target path starting with '-' bare; "
-    "TOMTOM parses it as an option (a target named -evalue makes -thresh an "
-    "E-value threshold and exits 0)",
-)
 def test_tomtom_never_puts_a_dash_leading_path_where_tomtom_reads_options(
     tmp_path, monkeypatch, fake
 ):

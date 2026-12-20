@@ -271,11 +271,6 @@ def test_tomtom_a_targets_list_survives_a_retry_unchanged(tmp_path, fake_run):
     assert fake_run.argvs[0][-3:] == [str(q), str(targets[0]), str(targets[1])]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_tomtom leaves the tomtom.tsv a failing TOMTOM wrote, though its "
-    "docstring says a run that raises leaves none",
-)
 def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
     tmp_path, fake_run
 ):
@@ -736,16 +731,11 @@ def test_ame_text_a_zero_exit_without_a_table_leaves_no_ame_tsv(tmp_path, fake_r
     assert not good.exists(), f"a run that raised left ame.tsv: {good.read_text()!r}"
 
 
-def test_ame_oc_a_failed_rerun_leaves_ames_own_file_never_the_earlier_table(
-    tmp_path, fake_run
-):
+def test_ame_oc_a_failed_rerun_leaves_no_table(tmp_path, fake_run):
     """What bioconda AME 5.5.9 does under --oc (recorded in test_ame.py's oc
     test): writes a 0-byte ame.tsv, then fails on the HTML template and exits
-    1. run_ame's docstring states the contract: a call that raises never
-    leaves an EARLIER run's ame.tsv, but under --oc may leave the one AME
-    itself wrote. This audit first recorded the leftover as a defect; main has
-    since documented it as intended, so this pins the documented contract --
-    the earlier run's table is gone, and what remains is AME's 0 bytes.
+    1. run_ame's docstring states the contract: a call that raises leaves no
+    ame.tsv -- not an EARLIER run's, and not the one AME itself wrote.
 
     The first failure writes nothing (AME refusing an option before it touches
     --oc), so only the wrapper's own removal can clear the earlier table."""
@@ -770,7 +760,7 @@ def test_ame_oc_a_failed_rerun_leaves_ames_own_file_never_the_earlier_table(
     with pytest.raises(AmeError) as e:
         run_ame(p, db, out, control=c, text=False, meme_bin=bindir)
     assert str(e.value).splitlines()[0] == "ame exited 1"
-    assert tsv.read_bytes() == b"", "the earlier run's table outlived the failure"
+    assert _listing(out) == [], "the failed run left the ame.tsv AME wrote"
 
 
 # --------------------------------------------------------------------------

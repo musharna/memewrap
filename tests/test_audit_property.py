@@ -962,11 +962,6 @@ FAILURES = [
         Reply(stderr="FATAL: Template does not contain data section.\n",
               returncode=1, oc_files={"ame.tsv": ""}),
         "ame exited 1",
-        marks=pytest.mark.xfail(
-            strict=True, raises=AssertionError,
-            reason="run_ame(text=False) (ame.py:149-154) raises on a failed AME "
-            "but leaves the ame.tsv it wrote",
-        ),
         id="ame-oc-empty-then-exit-1",
     ),
     # Left stdout behind as ame.tsv until 2950673 checked it before writing.

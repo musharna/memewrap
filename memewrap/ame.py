@@ -102,25 +102,44 @@ def run_ame(
             maximisation mode, which ranks by input order -- see module docstring.
         method: statistical test (`fisher`, `ranksum`, `pearson`, ...).
         scoring: sequence scoring (`avg`, `max`, `sum`, `totalhits`).
-        evalue_report_threshold: None is AME's default (10). Motifs above it are
-            OMITTED from the table.
+        evalue_report_threshold: None is AME's default (10); otherwise > 0.
+            Motifs above it are OMITTED from the table.
         seed: random seed for the shuffle.
         text: True (default) runs `ame --text` and writes its stdout to
             `outdir/ame.tsv`. False runs `ame --oc outdir` (adds sequences.tsv
             and ame.html).
-        extra: additional raw flags appended verbatim.
+        extra: additional raw flags appended verbatim, as a list of separate
+            arguments (`["--verbosity", "1"]`).
 
     The table is AME's bytes, copied, not decoded: a motif ID that is not UTF-8
-    reaches `ame.tsv` as AME wrote it. A call that raises AmeError never
-    leaves an earlier run's `ame.tsv`; under `--oc` it may leave the one AME
-    itself wrote before failing (0 bytes from bioconda AME 5.5.9).
+    reaches `ame.tsv` as AME wrote it. When no motif passes the threshold AME
+    writes no header, only its provenance trailer; `ame.tsv` is then the
+    columns every method emits (`AME_DTYPES`) ahead of AME's bytes, and
+    `read_ame` gives an empty frame. A call that does not return leaves no
+    `ame.tsv`: not an earlier run's, and not the one AME wrote before failing
+    (under `--oc`, 0 bytes from bioconda AME 5.5.9).
 
     Raises:
-        ValueError: `motifs` is an empty list.
+        ValueError: `motifs` is an empty list, or `evalue_report_threshold` is
+            not > 0 (NaN included).
+        TypeError: `extra` is a single string rather than a list of them.
         FileNotFoundError: an input file is missing; the message says which.
         MemeToolNotFound: no `ame` executable.
         AmeError: AME exited non-zero, or produced no table.
     """
+    # `not x > 0`, as run_sea's `thresh`: NaN fails it. AME 5.5.9 takes 0, -1
+    # and nan with exit 0 and reports nothing, which reads as "none enriched".
+    if evalue_report_threshold is not None and not evalue_report_threshold > 0:
+        raise ValueError(
+            f"evalue_report_threshold must be positive, got {evalue_report_threshold}"
+        )
+    if isinstance(extra, (str, bytes)) and extra:
+        # list() of one would be its characters (AME 5.5.9 exits 1 on them
+        # with its usage text). An empty one adds nothing, as it always has.
+        raise TypeError(
+            f"extra must be a list of arguments, got a {type(extra).__name__}: "
+            f"{extra!r}; pass [{extra!r}], or split it into separate items"
+        )
     sequences = Path(sequences)
     if not sequences.is_file():
         raise FileNotFoundError(f"sequence FASTA does not exist: {sequences}")
@@ -151,6 +170,18 @@ def run_ame(
         cmd += list(extra)
     cmd += [_positional(sequences), *[_positional(m) for m in motif_files]]
 
+    try:
+        _run(cmd, tsv, text)
+    except BaseException:
+        # Under --oc, AME writes ame.tsv itself (0 bytes, or a partial table,
+        # when it then fails or is killed): a call that does not return must
+        # not leave it for a caller or a resume-by-existence check to read.
+        tsv.unlink(missing_ok=True)
+        raise
+    return tsv
+
+
+def _run(cmd: list[str], tsv: Path, text: bool) -> None:
     # Bytes, not text=True: the table is copied, never read here, and AME
     # echoes motif IDs and file names byte for byte, which need not be UTF-8.
     proc = subprocess.run(cmd, capture_output=True, check=False)
@@ -167,16 +198,33 @@ def run_ame(
         # not be left as ame.tsv, where a header behind a blank line would
         # still parse as a result.
         tsv.write_bytes(proc.stdout)
+    elif not _is_table(tsv):
+        out = proc.stdout if text else (tsv.read_bytes() if tsv.is_file() else b"")
+        if _none_passed(out):
+            tsv.write_bytes(_EMPTY_HEADER + out)
     if not _is_table(tsv):
         raise AmeError(
             f"ame exited 0 but produced no results table at {tsv}\n"
             f"  command: {' '.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
-    return tsv
 
 
 _HEADER = b"rank\t"
+# AME's provenance trailer, the last block of every table it writes.
+_TRAILER = b"# AME (Analysis of Motif Enrichment)"
+# The header of a table no motif passed: the columns every `--method` emits.
+_EMPTY_HEADER = "\t".join(AME_DTYPES).encode() + b"\n"
+
+
+def _none_passed(out: bytes) -> bool:
+    """AME's whole output when no motif passes the report threshold: no header,
+    only blank lines and its `#` provenance trailer (AME 5.5.9). Anything else
+    -- a version string, a table behind a blank line -- is not a result."""
+    lines = out.splitlines()
+    return any(ln.startswith(_TRAILER) for ln in lines) and all(
+        not ln.strip() or ln.startswith(b"#") for ln in lines
+    )
 
 
 def _is_table(tsv: Path) -> bool:

@@ -883,7 +883,6 @@ def test_run_fimo_scans_a_motif_file_whose_relative_name_starts_with_a_dash(
     assert Path("d.tsv").read_bytes() == FIMO_TEXT_NA
 
 
-@pytest.mark.xfail(strict=True, raises=TomtomError, reason=f"run_tomtom: {_DASH}")
 def test_run_tomtom_compares_motif_files_whose_relative_names_start_with_a_dash(
     tmp_path, fake, monkeypatch
 ):
@@ -1034,7 +1033,7 @@ _STR_EXTRA = pytest.mark.xfail(
     [
         "streme",
         "sea",
-        pytest.param("ame", marks=_STR_EXTRA),
+        "ame",
     ],
 )
 def test_a_str_extra_is_refused_or_passed_whole(tmp_path, fake, wrapper):
