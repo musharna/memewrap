@@ -674,14 +674,21 @@ def test_feature_matrix_matches_numeric_looking_sequence_names(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_run_fimo_passes_zero_and_tiny_thresholds_verbatim(tmp_path, meme):
+def test_run_fimo_passes_the_smallest_thresholds_verbatim(tmp_path, meme):
     fa, m = _fa(tmp_path), _motifs(tmp_path)
     out = tmp_path / "hits.tsv"
     meme.outputs["fimo"] = {
         "files": {"fimo.tsv": FIMO_HEADER + _fimo_row("M1", "s0", 4.0) + "\n# c\n"},
         "stdout": FIMO_HEADER + _fimo_row("M1", "s0", 4.0),
     }
-    run_fimo(fa, m, out, thresh=0, max_stored_scores=0, meme_bin=meme.bindir)
+    # FIMO reads --thresh 0 as "report nothing" and ignores --max-stored-scores
+    # 0 (test_audit_config), so run_fimo refuses both before a launch.
+    with pytest.raises(ValueError, match=r"^thresh must be a positive number"):
+        run_fimo(fa, m, out, thresh=0, meme_bin=meme.bindir)
+    with pytest.raises(ValueError, match=r"^max_stored_scores must be >= 1, got 0$"):
+        run_fimo(fa, m, out, max_stored_scores=0, meme_bin=meme.bindir)
+    assert meme.argvs == []
+    run_fimo(fa, m, out, thresh=5e-324, max_stored_scores=1, meme_bin=meme.bindir)
     assert out.read_text() == FIMO_HEADER + _fimo_row("M1", "s0", 4.0)
     run_fimo(fa, m, out, thresh=5e-324, text=True, meme_bin=meme.bindir)
     assert out.read_text() == FIMO_HEADER + _fimo_row("M1", "s0", 4.0)
@@ -689,7 +696,7 @@ def test_run_fimo_passes_zero_and_tiny_thresholds_verbatim(tmp_path, meme):
     assert meme.argvs == [
         [
             meme.exe("fimo"),
-            *("--oc", str(oc), "--thresh", "0", "--max-stored-scores", "0"),
+            *("--oc", str(oc), "--thresh", "5e-324", "--max-stored-scores", "1"),
             *(str(m), str(fa)),
         ],
         [meme.exe("fimo"), "--text", "--thresh", "5e-324", str(m), str(fa)],

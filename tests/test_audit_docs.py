@@ -703,12 +703,6 @@ def test_run_fimo_parallel_warns_on_every_call_at_the_callers_line(tmp_path, mem
     assert out.read_text() == ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo raises FileNotFoundError/MemeToolNotFound before removing "
-    "out_tsv, so an earlier run's table survives a run that raised",
-)
 def test_a_run_fimo_that_raises_leaves_nothing_at_out_tsv(tmp_path, meme):
     """run_fimo docstring: "A run that raises leaves nothing at `out_tsv`."
     run_fimo_parallel's equivalent promise holds for every raise (below)."""

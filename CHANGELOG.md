@@ -6,6 +6,36 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_fimo` keeps the hits of a motif whose ID starts with `#`.** The default
+  (`--oc`) mode dropped every line of `fimo.tsv` starting with `#` as a comment, so
+  every hit row of a motif named `#1` vanished and `build_feature_matrix` read "no
+  hit". Only FIMO's provenance trailer (the blank line and `#` lines that end the
+  file) is now dropped.
+- **`run_fimo --oc` copies `fimo.tsv` byte for byte, and a copy that fails leaves
+  nothing at `out_tsv`.** The copy decoded strictly in the locale's codec, so a
+  Latin-1 sequence name -- or a non-UTF-8 directory quoted in FIMO's trailer --
+  raised `UnicodeDecodeError` on a successful scan, and a copy that stopped part-way
+  (that error, a full disk, Ctrl-C) left a truncated table that read as fewer hits.
+- **FIMO's stderr is decoded without failing.** A Latin-1 byte FIMO quoted on stderr
+  raised `UnicodeDecodeError` in place of a `--text` scan's result or FIMO's own
+  error. A zero exit without `fimo.tsv` now also carries FIMO's stderr, when there is
+  any.
+- **A `run_fimo` that raises before launching FIMO leaves nothing at `out_tsv`.** A
+  missing input or `fimo` binary raised before the earlier run's table was removed,
+  against the docstring.
+- **`run_fimo` refuses a `thresh` FIMO reads as 0 and a `max_stored_scores` below
+  1.** FIMO reads `--thresh` with C's `atof`, so a typo (`le-4`), `0`, a negative or
+  `nan` became "report nothing" and the scan returned an empty "no hits" table; it
+  ignores `--max-stored-scores` below 1, so there was no cap at all. Both now raise
+  `ValueError` before FIMO starts.
+- **`run_fimo` scans an input whose relative path starts with `-`.** It reached FIMO
+  as an option; it is now passed as `./-name`.
+- **Concurrent `--oc` scans to `hits.tsv` and `hits.txt` in one directory no longer
+  share a work directory** and read each other's hits. A `.tsv` output keeps its
+  `.<stem>_fimo_oc`; any other name now uses `.<name>.fimo_oc`.
+- **`run_fimo(text=True)` no longer writes through a symlink planted at
+  `.<name>.part`.** The partial-output file is removed and created anew (`O_EXCL`),
+  so FIMO's output cannot overwrite the link's target.
 - **`match_count`'s default outdir no longer collides for targets in one directory.**
   It was named `tomtom_vs_<dir>` from the target's directory alone, for every target,
   so `nulls/null_1.meme` and `nulls/null_2.meme` (or `db/jaspar.meme` and

@@ -429,11 +429,6 @@ def _interrupt_writes_to(monkeypatch, target: Path, fail_on: int) -> None:
     monkeypatch.setattr(fimo_mod, "open", fake_open, raising=False)
 
 
-@_xf(
-    "run_fimo's --oc mode copies fimo.tsv into out_tsv in place, so an interrupt "
-    "mid-copy leaves a truncated out_tsv (header only here) that reads as a scan "
-    "with fewer hits"
-)
 def test_run_fimo_oc_interrupted_mid_copy_leaves_no_table(
     inputs, tmp_path, monkeypatch
 ):

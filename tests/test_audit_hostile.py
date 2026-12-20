@@ -620,11 +620,6 @@ def test_streme_failing_on_a_latin1_fasta_raises_StremeError_with_its_reason(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=f"run_fimo --text: {_UTF8}; a successful scan of a Latin-1 FASTA is lost",
-)
 def test_fimo_text_scan_of_a_latin1_fasta_returns_its_hits(tmp_path, fake):
     p, _, m = _inputs(tmp_path / "in")
     out = tmp_path / "out" / "hits.tsv"
@@ -639,11 +634,6 @@ def test_fimo_text_scan_of_a_latin1_fasta_returns_its_hits(tmp_path, fake):
     assert out.read_bytes() == FIMO_TEXT_LATIN1_STDOUT
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason=f"run_fimo --oc: {_UTF8}; FIMO's own error on a Latin-1 FASTA is hidden",
-)
 def test_fimo_oc_failing_on_a_latin1_fasta_raises_FimoError_with_its_reason(
     tmp_path, fake
 ):
@@ -773,12 +763,6 @@ def test_read_ame_reads_a_motif_whose_name_contains_a_hash(tmp_path):
 # --- Bug 3: run_fimo drops every hit of a motif whose ID starts with `#` --
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo (--oc mode) strips every line starting with '#' as a "
-    "comment, including hit rows of a motif named '#1'",
-)
 def test_run_fimo_keeps_the_hits_of_a_motif_whose_name_starts_with_a_hash(
     tmp_path, fake
 ):
@@ -887,7 +871,6 @@ def _dash_inputs(d: Path, monkeypatch) -> dict[str, Path]:
 _DASH = "a relative input path starting with '-' reaches the binary as an option"
 
 
-@pytest.mark.xfail(strict=True, raises=FimoError, reason=f"run_fimo: {_DASH}")
 def test_run_fimo_scans_a_motif_file_whose_relative_name_starts_with_a_dash(
     tmp_path, fake, monkeypatch
 ):

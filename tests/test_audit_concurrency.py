@@ -333,11 +333,6 @@ class RacingFimo:
         return _REAL_RUN(_stub(text), **kwargs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc work dir is keyed on out_tsv's stem, so concurrent "
-    "scans to hits.tsv and hits.txt in one directory read each other's hits",
-)
 def test_concurrent_oc_scans_into_one_directory_keep_their_own_hits(
     tmp_path, monkeypatch
 ):
@@ -414,11 +409,6 @@ class _FullDisk:
         return False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo's --oc mode copies fimo.tsv straight into out_tsv, so a copy "
-    "that fails part-way leaves a partial table there",
-)
 def test_an_oc_copy_that_fails_part_way_leaves_nothing_at_out_tsv(
     tmp_path, monkeypatch
 ):
