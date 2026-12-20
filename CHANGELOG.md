@@ -6,6 +6,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`read_sea` and `read_ame` read a table whose motif path or motif name is not
+  UTF-8.** SEA and AME copy the motif file's path (`DB`, `motif_DB`) and motif
+  names into their table byte for byte, and `run_sea`/`run_ame` write those bytes
+  out exactly; the readers then opened the file with the locale's codec, strictly,
+  so a successful run on a motif file under a latin-1 directory, or with a latin-1
+  byte in a motif alt-ID, raised `UnicodeDecodeError`, and under a latin-1 locale a
+  UTF-8 path came back garbled (`cafÃ©`). Tables are now read as UTF-8 with
+  surrogateescape whatever the locale: a UTF-8 path reads as itself, and an
+  undecodable byte survives as its stand-in, so the cell equals `str()` of the
+  `Path` the caller passed.
+- **`read_sea` and `read_ame` refuse a 0-byte table naming it.** They leaked
+  pandas' `EmptyDataError: No columns to parse from file`, the one refusal that did
+  not name the file; they now raise `ValueError("<path> is not a MEME results
+  table: it has no header line")`. `EmptyDataError` is a `ValueError`, so an
+  existing `except ValueError` still catches it.
+- **MEME tables return the double nearest each printed value on pandas < 3.1.**
+  pandas' default float parser before 3.1 is not correctly rounded: `read_ame`
+  returned AME's `1.62e-94` as `1.6199999999999998e-94`, and `read_tomtom` and
+  `build_feature_matrix` could be one ULP off the same way. Their shared options
+  now ask for `float_precision="round_trip"` on pandas < 3.1; 3.1, whose default is
+  correctly rounded and which deprecates that option, is left as is.
 - **`run_sea(text=False)` no longer leaves a header-only `sea.tsv` behind when SEA
   fails.** Under `--oc` SEA writes `sea.tsv` itself; the bioconda 5.5.9 build writes
   the header, then exits 1 on its broken HTML template. `run_sea` raised `SeaError`

@@ -1116,14 +1116,6 @@ def test_the_wrong_tools_table_is_refused_naming_file_and_columns(
         pytest.param(read_ame, AME_HEADER, id="read_ame"),
     ],
 )
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "read_sea/read_ame on a 0-byte file leak pandas' EmptyDataError "
-        "'No columns to parse from file', which does not name the file"
-    ),
-)
 def test_an_empty_file_is_refused_naming_it(tmp_path, reader, header):
     """sea.py:265 -> _table.py:75-77. Every other refusal of
     read_enrichment_tsv names the file; a 0-byte table (what `ame --oc` leaves
