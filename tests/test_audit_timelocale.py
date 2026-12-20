@@ -523,7 +523,7 @@ def test_match_count_under_a_non_utf8_directory_counts(tmp_path, fake_meme):
     # Positive control: one query motif matches, at q = 6.1e-05 < 0.1.
     n = match_count(for_positive, for_positive, meme_bin=fake_meme.bindir)
     assert n == 1
-    oc = for_positive.parent / f"tomtom_vs_{for_positive.parent.name}"
+    oc = for_positive.parent / f"tomtom_vs_{for_positive.parent.name}_planted"
     assert fake_meme.argvs.pop()[1:3] == ["-oc", str(oc)]
 
     q = _latin1_dir(tmp_path) / "planted.meme"

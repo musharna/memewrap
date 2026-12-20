@@ -548,13 +548,6 @@ def test_run_fimo_never_deletes_an_input_given_as_out_tsv(tmp_path, fake, clobbe
     assert target.read_bytes() == before[clobbered]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's PARENT dir "
-    "name, so targets sharing a directory (dbs/a.meme, dbs/b.meme) all write "
-    "tomtom_vs_dbs and each overwrites the last one's detail",
-)
 def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory(
     tmp_path, fake
 ):

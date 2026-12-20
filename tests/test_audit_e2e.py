@@ -532,7 +532,7 @@ def test_streme_motifs_pass_the_database_check_and_are_counted_by_tomtom(meme, i
     )
 
     assert match_count(streme_txt, inputs.db, q_thresh=0.1, meme_bin=bindir) == 1
-    tt_out = out / "tomtom_vs_db"
+    tt_out = out / "tomtom_vs_db_planted"
     assert meme.argvs[-1] == [
         meme.exe("tomtom"),
         *("-oc", str(tt_out), "-no-ssc", "-thresh", "1.0", "-dist", "ed"),
@@ -810,11 +810,6 @@ def test_a_failed_rerun_raises_its_own_error_and_leaves_no_earlier_table(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's directory name, so targets in one directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_keeps_each_targets_detail_when_targets_share_a_directory(
     meme, tmp_path
 ):

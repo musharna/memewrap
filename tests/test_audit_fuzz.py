@@ -471,11 +471,6 @@ def test_match_count_counts_a_query_motif_named_like_a_missing_value(
     assert count("MQ1", "NA") == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir, so "
-    "two databases in one directory share it and the second run overwrites the first",
-)
 def test_default_outdirs_differ_for_targets_in_the_same_directory(tmp_path, fake_meme):
     """One query against several databases that sit side by side, e.g.
     db/jaspar.meme and db/hocomoco.meme. Each comparison's tomtom.tsv must

@@ -497,12 +497,6 @@ def test_match_count_into_separate_target_dirs_keeps_both_tables(
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named for target.parent.name, so "
-    "nulls/null_1.meme and nulls/null_2.meme both write q/tomtom_vs_nulls and the "
-    "second comparison overwrites the first's tomtom.tsv",
-)
 def test_match_count_against_two_targets_in_one_dir_does_not_overwrite(
     tmp_path, bindir, monkeypatch
 ):
