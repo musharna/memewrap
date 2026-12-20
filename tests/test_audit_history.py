@@ -178,6 +178,7 @@ class FakePopen:
     cmd: list[str]
     fh: object
     reply: Reply
+    text: bool = True
     communicated: bool = False
 
     @property
@@ -187,7 +188,9 @@ class FakePopen:
     def communicate(self):
         self.fh.write(self.reply.stdout)
         self.communicated = True
-        return None, self.reply.stderr
+        # As the real pipe answers: str only when the call asked for text.
+        err = self.reply.stderr
+        return None, err if self.text else err.encode()
 
 
 @dataclass
@@ -196,7 +199,9 @@ class PopenFactory:
     children: list[FakePopen] = field(default_factory=list)
 
     def __call__(self, cmd, stdout=None, stderr=None, text=None):
-        child = FakePopen(list(cmd), stdout, self.by_chunk[Path(cmd[-1]).name])
+        child = FakePopen(
+            list(cmd), stdout, self.by_chunk[Path(cmd[-1]).name], bool(text)
+        )
         self.children.append(child)
         return child
 
@@ -577,10 +582,11 @@ def test_parallel_scan_reports_every_failed_chunk_and_waits_for_all(
     }
     with pytest.warns(UserWarning), pytest.raises(FimoError) as e:
         run_fimo_parallel(fasta, motifs, tmp_path / "o", n_chunks=3, meme_bin=bindir)
+    argv = [" ".join(c.cmd) for c in fake_popen.children]
     assert str(e.value) == (
         "FIMO chunk(s) failed:\n"
-        "  fimo_0.txt (rc=1): FATAL: zero\n"
-        "  fimo_2.txt (rc=3): FATAL: two"
+        f"  fimo_0.txt (rc=1): FATAL: zero\n    command: {argv[0]}\n"
+        f"  fimo_2.txt (rc=3): FATAL: two\n    command: {argv[2]}"
     )
     assert [c.communicated for c in fake_popen.children] == [True, True, True]
     assert all(c.fh.closed for c in fake_popen.children)

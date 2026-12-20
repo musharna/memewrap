@@ -627,13 +627,6 @@ class FakeFimoPopen:
         return _REAL_POPEN(_stub(out, b"", 0), **kwargs)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="split_fasta reads FASTA as UTF-8 without stripping a BOM, so a "
-    "Windows 'UTF-8 with BOM' file's first line is '\\ufeff>s1', not a header: "
-    "run_fimo_parallel silently never scans s1",
-)
 def test_a_bom_fasta_loses_no_record_in_run_fimo_parallel(
     tmp_path, fake_meme, monkeypatch
 ):
@@ -798,26 +791,11 @@ def _expected(case: str, header: str, rows: str) -> str:
     return rows
 
 
-_LOCALE_CODEC = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fimo.py's and _table.py's open() calls take the locale codec while "
-    "build_feature_matrix reads UTF-8: under a non-UTF-8 locale a UTF-8 "
-    "sequence or motif name raises UnicodeDecodeError here, though "
-    "build_feature_matrix reads the same table in the same process",
-)
-
-
+# Every case reads and writes UTF-8, not the locale codec. This was a strict
+# xfail (fimo.py's and _table.py's open() calls took the locale codec) until
+# the fix waves fixed run_fimo, read_tomtom, split_fasta and merge_fimo_tsvs.
 @pytest.mark.parametrize(
-    "case",
-    [
-        "run_fimo",
-        *(
-            pytest.param(c, marks=_LOCALE_CODEC)
-            for c in ("split_fasta", "merge_fimo_tsvs")
-        ),
-        "read_tomtom",
-    ],
+    "case", ["run_fimo", "split_fasta", "merge_fimo_tsvs", "read_tomtom"]
 )
 def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
     # Positive control: an ASCII sequence name passes through exactly, in the

@@ -460,14 +460,14 @@ class FakePopen:
         rc = 1 if chunk.name in self.fail else 0
         if rc == 0:
             stdout.write(FIMO_HEADER + "".join(_fimo_row(s) for s in names))
-        proc = FakeProc(list(cmd), stdout, rc)
+        proc = FakeProc(list(cmd), stdout, rc, bool(text))
         self.procs.append(proc)
         return proc
 
 
 class FakeProc:
-    def __init__(self, argv, fh, rc) -> None:
-        self.argv, self.fh, self._rc = argv, fh, rc
+    def __init__(self, argv, fh, rc, text=True) -> None:
+        self.argv, self.fh, self._rc, self._text = argv, fh, rc, text
         self.returncode = None
         self.reaped = False
 
@@ -477,7 +477,9 @@ class FakeProc:
 
     def communicate(self, input=None, timeout=None):
         self._reap()
-        return None, "" if self._rc == 0 else "FATAL: chunk failed\n"
+        err = "" if self._rc == 0 else "FATAL: chunk failed\n"
+        # As the real pipe answers: str only when the call asked for text.
+        return None, err if self._text else err.encode()
 
     def wait(self, timeout=None):
         self._reap()
@@ -515,9 +517,10 @@ def test_fimo_parallel_a_rerun_with_fewer_chunks_merges_only_its_own_chunks(
 
     with pytest.warns(UserWarning, match="q-value"):
         two = run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=bindir)
-    # Round-robin: chunk 0 holds s0, s2; chunk 1 holds s1, s3.
+    # Round-robin: chunk 0 holds s0, s2; chunk 1 holds s1, s3; merged in
+    # input order.
     assert two.read_text() == FIMO_HEADER + "".join(
-        _fimo_row(s) for s in ("s0", "s2", "s1", "s3")
+        _fimo_row(s) for s in ("s0", "s1", "s2", "s3")
     )
     assert [Path(p.argv[-1]).name for p in fake_popen.procs[4:]] == [
         "chunk_0.fa",
@@ -543,7 +546,8 @@ def test_fimo_parallel_a_retry_after_a_failed_chunk_equals_a_clean_run(
     ):
         run_fimo_parallel(fa, db, out, n_chunks=3, meme_bin=bindir)
     assert str(e.value) == (
-        "FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): FATAL: chunk failed"
+        "FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): FATAL: chunk failed\n"
+        f"    command: {bindir / 'fimo'} --text --thresh 1e-4 {db} {out / 'chunk_1.fa'}"
     )
     assert not (out / "fimo.tsv").exists()
 

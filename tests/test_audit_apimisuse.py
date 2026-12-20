@@ -758,11 +758,6 @@ def test_a_duplicate_gene_id_is_refused_or_fills_every_row_it_labels(tmp_path):
         assert isinstance(err, ValueError), repr(err)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="build_feature_matrix('g1', ...) iterates the string: a (2, n) all-zero "
-    "matrix labelled 'g' and '1' instead of g1's row or a refusal",
-)
 def test_a_single_gene_id_string_is_not_split_into_letters(tmp_path):
     t = _write(tmp_path / "f.tsv", FIMO_HEADER + _fimo_row("g1", 16))
     assert build_feature_matrix(t, ["g1"], ["PLANTED1"]).tolist() == [[16.0]]

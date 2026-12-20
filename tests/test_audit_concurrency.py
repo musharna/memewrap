@@ -639,7 +639,7 @@ def test_concurrent_parallel_scans_in_separate_outdirs_keep_their_own_hits(
 ):
     """Two run_fimo_parallel calls at once, real child processes writing real
     file descriptors: each merged table holds exactly its own FASTA's hits, in
-    chunk order, under one header."""
+    input order, under one header."""
     db = _motif_file(tmp_path / "planted.meme")
     bindir = _meme_bin(tmp_path, "fimo")
     a = _fasta(tmp_path / "a.fa", "a0", "a1", "a2", "a3", "a4")
@@ -651,8 +651,8 @@ def test_concurrent_parallel_scans_in_separate_outdirs_keep_their_own_hits(
 
     for _ in range(3):  # a fresh outdir, then a rerun into each
         ma, mb = _in_threads(scan, [(a, tmp_path / "oa"), (b, tmp_path / "ob")])
-        assert ma.read_text() == _merged([["a0", "a2", "a4"], ["a1", "a3"]])
-        assert mb.read_text() == _merged([["b0", "b2"], ["b1"]])
+        assert ma.read_text() == _merged([["a0", "a1", "a2", "a3", "a4"]])
+        assert mb.read_text() == _merged([["b0", "b1", "b2"]])
 
 
 @pytest.mark.filterwarnings(NO_QVALUES_WARNING)

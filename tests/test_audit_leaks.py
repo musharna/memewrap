@@ -436,7 +436,10 @@ class FakeProc:
     def __init__(self, argv, kwargs, stdout, stderr, rc, interrupt):
         self.args = argv
         self.stdin = self.stdout = None
-        self.stderr = io.StringIO(stderr)
+        # As the real pipe answers: str only when the call asked for text.
+        if not kwargs.get("text"):
+            stderr = stderr.encode()
+        self.stderr = io.StringIO(stderr) if kwargs.get("text") else io.BytesIO(stderr)
         self._stderr, self._rc, self._interrupt = stderr, rc, interrupt
         self.returncode = None
         self.killed = False
@@ -550,7 +553,10 @@ def test_parallel_success_and_chunk_failure_close_every_file_and_reap_every_chil
     fake = FakePopen(fail={"chunk_1.fa": ("FATAL: planted\n", 1)})
     with leak_probe() as probe, pytest.raises(FimoError) as e:
         _parallel(monkeypatch, inputs, bindir, out, fake)
-    assert str(e.value) == "FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): FATAL: planted"
+    assert str(e.value) == (
+        "FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): FATAL: planted\n    command: "
+        f"{bindir / 'fimo'} --text --thresh 1e-4 {inputs[2]} {out / 'chunk_1.fa'}"
+    )
     assert probe.leaks == []
     assert [p.reaped for p in fake.launched] == [True, True, True]
     assert "fimo.tsv" not in os.listdir(out)

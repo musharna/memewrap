@@ -857,9 +857,9 @@ def test_parallel_input_errors_are_named_and_launch_nothing(tmp_path, meme_popen
         + MISSING_TOOL_HINT
     )
     assert meme.argvs == []
-    # split_fasta has already dealt the chunks (fimo.py:278 runs before the
-    # lookup at :280). They are inputs, not a result; no table may be there.
-    assert sorted(p.name for p in out.iterdir()) == ["chunk_0.fa", "chunk_1.fa"]
+    # fimo is looked up before the FASTA is dealt into chunks, so a missing
+    # binary leaves nothing in outdir: no chunk, and no table.
+    assert sorted(p.name for p in out.iterdir()) == []
 
     # Positive control: two records, two chunks, s1's hit merged under one header.
     meme.chunk_replies = {"chunk_0.fa": Reply(stdout=FIMO_TEXT)}
@@ -886,7 +886,8 @@ def test_one_failed_chunk_fails_the_scan_instead_of_merging_the_rest(
     with pytest.raises(FimoError) as e:
         run_fimo_parallel(i.p, i.db, out, n_chunks=2, meme_bin=meme.bindir)
     assert str(e.value) == (
-        f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {FIMO_FAIL_STDERR.strip()}"
+        f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=1): {FIMO_FAIL_STDERR.strip()}\n"
+        f"    command: {' '.join(meme.argvs[-1])}"
     )
     assert not (out / "fimo.tsv").exists(), "the good chunk's hits were kept"
 

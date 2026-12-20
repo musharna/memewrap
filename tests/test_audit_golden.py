@@ -979,7 +979,10 @@ def test_run_fimo_parallel_merged_table_warning_and_failure(
         with pytest.raises(FimoError) as e:
             run_fimo_parallel(fa, m, out, n_chunks=2, meme_bin=bindir)
     assert len(tail) == 400
-    assert str(e.value) == f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=2): {tail}"
+    assert str(e.value) == (
+        f"FIMO chunk(s) failed:\n  fimo_1.txt (rc=2): {tail}\n"
+        f"    command: {' '.join(fake.argvs[-1])}"
+    )
     assert not merged.exists()
 
 

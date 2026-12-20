@@ -597,7 +597,8 @@ class FakePopen:
         stdout.flush()
         proc = type("P", (), {})()
         proc.returncode = rc
-        proc.communicate = lambda: (None, err)
+        # As the real pipe answers: str only when the call asked for text.
+        proc.communicate = lambda: (None, err if text else err.encode())
         return proc
 
 
@@ -632,8 +633,9 @@ def test_run_fimo_parallel_warns_merges_and_returns_fimo_tsv(
     fake.replies["chunk_2.fa"] = ("", "FATAL: bad motif\n", 1)
     with pytest.warns(UserWarning), pytest.raises(FimoError) as e:
         run_fimo_parallel(fa, db, out, n_chunks=3, meme_bin=meme_bin)
-    assert (
-        str(e.value) == "FIMO chunk(s) failed:\n  fimo_2.txt (rc=1): FATAL: bad motif"
+    assert str(e.value) == (
+        "FIMO chunk(s) failed:\n  fimo_2.txt (rc=1): FATAL: bad motif\n"
+        f"    command: {' '.join(fake.argvs[-1])}"
     )
     assert not merged.exists()
 

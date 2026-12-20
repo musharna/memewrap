@@ -189,11 +189,6 @@ def _write_big_parts(tmp_path: Path, n_parts: int, rows_per_part: int):
     return parts, "".join(expect)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="merge_fimo_tsvs holds every part's lines in memory at once (O(total output), not O(one line))",
-)
 def test_merge_memory_does_not_grow_with_the_merged_size(tmp_path):
     """`fimo --text` has no hit cap, so a parallel scan's merged table is
     unbounded. Concatenation needs one buffer at a time; the merge keeps every
@@ -228,7 +223,7 @@ class FakeChild:
     """A finished FIMO child: its stdout is written to `stdout=` at launch."""
 
     stdout_fh: object
-    stderr_text: str
+    stderr_bytes: bytes
     returncode: int
     communicated: int = 0
     waited: int = 0
@@ -240,7 +235,7 @@ class FakeChild:
 
     def communicate(self):
         self.communicated += 1
-        return None, self.stderr_text
+        return None, self.stderr_bytes
 
     def wait(self, timeout=None):
         self.waited += 1
@@ -271,7 +266,8 @@ class FakePopen:
         assert kwargs == {
             "stdout": kwargs["stdout"],
             "stderr": subprocess.PIPE,
-            "text": True,
+            # bytes: FIMO's stderr echoes input bytes that need not be UTF-8
+            "text": False,
         }
         chunk = Path(argv[-1])
         stderr, rc = self.fail.get(chunk.name, ("", 0))
@@ -280,7 +276,7 @@ class FakePopen:
             recs = _read_fasta_records(chunk)
             fh.write(FIMO_HEADER + "".join(_fimo_row("M1", h, 9.0) for h, _ in recs))
             fh.flush()
-        child = FakeChild(fh, stderr, rc)
+        child = FakeChild(fh, stderr.encode(), rc)
         self.children.append(child)
         return child
 
@@ -312,8 +308,8 @@ def test_parallel_scan_over_256_chunks_launches_and_reaps_each_once(
         str(bindir / "fimo"), "--text", "--thresh", "1e-4", str(motifs),
         str(out / "chunk_0.fa"),
     ]  # fmt: skip
-    # Chunk i holds s{i}, s{i+256}, ...; the merge keeps chunk order.
-    expect = [f"s{j}" for i in range(256) for j in range(i, 2048, 256)]
+    # Chunk i holds s{i}, s{i+256}, ...; the merge restores input order.
+    expect = [f"s{j}" for j in range(2048)]
     df = pd.read_csv(merged, sep="\t", dtype={"sequence_name": "string"})
     assert df["sequence_name"].tolist() == expect
     assert merged.read_text().count("motif_id\t") == 1
@@ -346,7 +342,8 @@ def test_parallel_scan_with_every_chunk_failing_bounds_each_stderr(
         run_fimo_parallel(fa, motifs, out, n_chunks=n, meme_bin=bindir)
 
     expect = "FIMO chunk(s) failed:\n  " + "\n  ".join(
-        f"fimo_{i}.txt (rc=1): {stderrs[f'chunk_{i}.fa'][0].strip()[-400:]}"
+        f"fimo_{i}.txt (rc=1): {stderrs[f'chunk_{i}.fa'][0].strip()[-400:]}\n"
+        f"    command: {' '.join(fake.argvs[i])}"
         for i in range(n)
     )
     assert str(e.value) == expect

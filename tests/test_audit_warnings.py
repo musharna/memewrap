@@ -536,8 +536,8 @@ def test_parallel_scan_raises_exactly_its_q_value_warning(
         )
     assert _shown(rec) == [("UserWarning", NO_QVALUES_IN_TEXT_MODE)]
     assert Path(rec[0].filename).resolve() != Path(fimo_module.__file__).resolve()
-    assert merged.read_text() == FIMO_HEADER + _hit("s0") + _hit("s2") + _hit(
-        "s1"
+    assert merged.read_text() == FIMO_HEADER + _hit("s0") + _hit("s1") + _hit(
+        "s2"
     ) + _hit("s3")
     assert [c.returncode for c in fake_popen.children] == [0, 0]
     # The fake holds each Popen (and closes its pipe at teardown), so a pipe the
@@ -563,8 +563,8 @@ def test_under_warnings_as_errors_the_parallel_scan_stops_before_any_work(
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="fimo --text streams hits")
         merged = run_fimo_parallel(fa, db, out, n_chunks=2, meme_bin=meme_bin)
-    assert merged.read_text() == FIMO_HEADER + _hit("s0") + _hit("s2") + _hit(
-        "s1"
+    assert merged.read_text() == FIMO_HEADER + _hit("s0") + _hit("s1") + _hit(
+        "s2"
     ) + _hit("s3")
 
 

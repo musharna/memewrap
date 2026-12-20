@@ -473,8 +473,9 @@ def test_the_merge_order_does_not_depend_on_which_chunk_finishes_first(tmp_path)
             )
         assert launched == [0, 1, 2, 3]
         merged.append(out.read_text())
-    # chunk 0: s0 s4; chunk 1: s1 s5; chunk 2: s2 s6; chunk 3: s3 s7
-    expected = FIMO_HEADER + _hit(0) + _hit(1) + _hit(6) + _hit(3)
+    # chunk 0: s0 s4; chunk 1: s1 s5; chunk 2: s2 s6; chunk 3: s3 s7; merged
+    # in input order, as one fimo --text over the whole FASTA prints them.
+    expected = FIMO_HEADER + _hit(0) + _hit(1) + _hit(3) + _hit(6)
     assert merged == [expected, expected]
 
 
@@ -721,11 +722,6 @@ def test_an_oc_rerun_that_writes_no_table_does_not_return_the_previous_runs(tmp_
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo_parallel concatenates round-robin chunks chunk-major, so the "
-    "merged fimo.tsv's row order (its bytes) changes with n_chunks",
-)
 def test_the_parallel_scan_is_the_same_file_for_every_n_chunks(tmp_path):
     """n_chunks is a speed knob (README: n_chunks=8; a natural choice is the host's
     CPU count). It must not change the result: every n_chunks should give the
