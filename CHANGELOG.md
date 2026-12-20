@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`verify_meme_db` reports a path too long to stat as absent instead of raising.**
+  It is documented "Does not raise", but on Python < 3.14 it checked the path with
+  `Path.is_file()`, which re-raises every `OSError` except "no such file", so a name
+  over the filesystem's limit leaked `OSError: [Errno 36] File name too long`. It now
+  uses `os.path.isfile`, as `Path.is_file` itself does from 3.14 on: the record says
+  `exists=False` and `require()` raises the usual `FileNotFoundError`.
 - **README "Use" discovery example now imports `run_fimo`.** Its last statement
   calls `run_fimo(...)`, but the block's only import line did not bind it, so the
   example copied as written raised `NameError` after the whole scan had run. The
