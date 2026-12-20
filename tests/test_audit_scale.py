@@ -551,11 +551,6 @@ def _motif_file(path: Path) -> Path:
     return path
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's PARENT dir, so many null targets in one directory all overwrite one tomtom.tsv",
-)
 def test_match_count_over_many_targets_in_one_dir_keeps_each_comparison(
     tmp_path, monkeypatch, no_tools_elsewhere
 ):

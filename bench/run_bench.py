@@ -50,6 +50,7 @@ import _tools  # noqa: E402
 
 KLF_SP = re.compile(r"^(KLF|SP)\d", re.IGNORECASE)
 TU = "ToolUniverse MEMETool"
+DEBUG = False  # main() sets it from the parsed --debug (or a prefix argparse accepts)
 
 
 # ------------------------------------------------------------------ runner
@@ -74,6 +75,15 @@ class Run:
         }
 
 
+def _error(e: Exception) -> str:
+    """The one-line record of a tool (or its judge) raising; the traceback too
+    under --debug. Call from inside the `except` that caught `e`."""
+    if DEBUG:
+        traceback.print_exc()
+    first = str(e).splitlines()[0][:160] if str(e) else ""
+    return f"{type(e).__name__}: {first}"
+
+
 def measure(fn: Callable[[], object], repeats: int = 1) -> Run:
     run = Run()
     for _ in range(repeats):
@@ -81,18 +91,20 @@ def measure(fn: Callable[[], object], repeats: int = 1) -> Run:
         try:
             run.value = fn()
         except Exception as e:  # a competitor failing is a result to report
-            first = str(e).splitlines()[0][:160] if str(e) else ""
-            run.error = f"{type(e).__name__}: {first}"
             run.times.append(time.perf_counter() - t0)
-            if "--debug" in sys.argv:
-                traceback.print_exc()
+            run.error = _error(e)
             return run
         run.times.append(time.perf_counter() - t0)
     return run
 
 
 def judged(run: Run, judge: Callable[[object], dict]) -> dict:
-    return judge(run.value) if run.ok else {"error": run.error}
+    if not run.ok:
+        return {"error": run.error}
+    try:
+        return judge(run.value)
+    except Exception as e:  # output the judge cannot read is the tool's result
+        return {"error": _error(e)}
 
 
 def log(msg: str) -> None:
@@ -158,9 +170,11 @@ def spearman(x: list[float], y: list[float]) -> float:
     rx, ry = _rank(x), _rank(y)
     mx, my = statistics.fmean(rx), statistics.fmean(ry)
     cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
-    vx = math.sqrt(sum((a - mx) ** 2 for a in rx))
-    vy = math.sqrt(sum((b - my) ** 2 for b in ry))
-    return cov / (vx * vy) if vx and vy else float("nan")
+    sxx = sum((a - mx) ** 2 for a in rx)
+    syy = sum((b - my) ** 2 for b in ry)
+    # One sqrt of the product: sqrt(Sxx)*sqrt(Syy) rounds twice and can land
+    # below Sxx (n = 17: 407.99999999999994), putting rho above 1.
+    return cov / math.sqrt(sxx * syy) if sxx and syy else float("nan")
 
 
 def judge_tomtom(res: dict, truth: dict[str, str], ref: dict | None) -> dict:
@@ -736,6 +750,7 @@ def render(R: dict, meta: dict) -> str:
 
 # -------------------------------------------------------------------- main
 def main() -> int:
+    global DEBUG
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--work", type=Path, default=HERE / ".work")
     ap.add_argument("--repeats", type=int, default=3)
@@ -747,6 +762,9 @@ def main() -> int:
     ap.add_argument("--no-doc", action="store_true", help="do not rewrite BENCHMARK.md")
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
+    if a.repeats < 1:  # zero runs leave nothing to time: Run.timing() needs one
+        ap.error(f"argument --repeats: must be at least 1, got {a.repeats}")
+    DEBUG = a.debug
     repeats = 1 if a.quick else a.repeats
 
     # An empty numba cache, so memelite's "cold" includes its JIT compile, as
@@ -762,7 +780,8 @@ def main() -> int:
         bin_dir = find_tool("fimo").parent
     except MemeToolNotFound as e:
         print(f"MEME suite not found ({e}); every task needs it as the reference. "
-              "Create the environment in bench/environment.yml.")  # fmt: skip
+              "Create the environment in bench/environment.yml.",
+              file=sys.stderr)  # fmt: skip
         return 1
     meme_ver = subprocess.run(
         [str(bin_dir / "fimo"), "--version"], capture_output=True, text=True, check=True
@@ -774,7 +793,7 @@ def main() -> int:
     )
     failures = judge_controls(inp, truth)
     if failures:
-        print("harness controls FAILED:\n  " + "\n  ".join(failures))
+        print("harness controls FAILED:\n  " + "\n  ".join(failures), file=sys.stderr)
         return 1
 
     R = run_all(inp, repeats, a.quick)

@@ -39,7 +39,9 @@ leading header line in every chunk regardless of index.
 
 from __future__ import annotations
 
+import contextlib
 import heapq
+import math
 import os
 import queue
 import re
@@ -169,8 +171,10 @@ def run_fimo(
     """Scan one FASTA with FIMO, writing the TSV to `out_tsv`.
 
     By default FIMO runs in its normal (`--oc`) mode, which computes q-values
-    over the whole run; `fimo.tsv` from that run is copied to `out_tsv` with
-    FIMO's trailing `#` comment lines stripped. FIMO keeps at most
+    over the whole run, in a work directory beside `out_tsv` (`.<stem>_fimo_oc`
+    for a `.tsv`, `.<name>.fimo_oc` otherwise); `fimo.tsv` from that run is
+    copied to `out_tsv` byte for byte, less FIMO's provenance trailer (the
+    blank line and `#` comment lines that end the file). FIMO keeps at most
     `max_stored_scores` hits in this mode and drops the weakest beyond it --
     raise the number, or tighten `thresh`, for very large scans.
 
@@ -180,15 +184,15 @@ def run_fimo(
     data.
 
     A run that raises leaves nothing at `out_tsv`: a table from an earlier run
-    there is removed before FIMO starts, and the new one is written only after
-    FIMO exits 0. So an `out_tsv` that names `fasta` or `motifs` is refused with
-    ValueError before anything is removed.
+    there is removed before anything else is checked, and the new one is
+    written only after FIMO exits 0. So an `out_tsv` that names `fasta` or
+    `motifs` is refused with ValueError before anything is removed.
+
+    A `thresh` FIMO would read as 0 (not a positive number) and a
+    `max_stored_scores` below 1 (which FIMO ignores) are refused with
+    ValueError before FIMO starts.
     """
     fasta, motifs, out_tsv = Path(fasta), Path(motifs), Path(out_tsv)
-    if not fasta.is_file():
-        raise FileNotFoundError(f"FASTA does not exist: {fasta}")
-    if not motifs.is_file():
-        raise FileNotFoundError(f"motif file does not exist: {motifs}")
     # out_tsv is unlinked below, so an out_tsv naming an input's directory entry
     # -- arguments swapped, or the same entry through a symlinked directory --
     # would delete that input. (A symlink TO an input is a different entry:
@@ -198,21 +202,40 @@ def run_fimo(
             raise ValueError(
                 f"out_tsv {out_tsv} is the {role} input; run_fimo would delete it"
             )
-    out_tsv.parent.mkdir(parents=True, exist_ok=True)
-    fimo_exe = str(find_tool("fimo", meme_bin))
     # out_tsv is where the caller reads hits. An earlier run's table left there,
     # or a failed run's partial stdout, reads as this run's result -- an empty
-    # file as "no hits" (FIMO's real no-hit table is empty too).
-    out_tsv.unlink(missing_ok=True)
+    # file as "no hits" (FIMO's real no-hit table is empty too). Removed before
+    # any check below can raise, so no raise leaves the earlier table there.
+    # (A parent that is missing, or not a directory, holds no table: the mkdir
+    # below creates the one, and refuses the other naming it.)
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        out_tsv.unlink()
+    thresh = _thresh_arg(thresh)
+    if max_stored_scores < 1:
+        # FIMO 5.5.9 ignores 0 or a negative ("the maximum size of the heap
+        # cannot be decreased") and keeps its default heap: no cap at all.
+        raise ValueError(f"max_stored_scores must be >= 1, got {max_stored_scores}")
+    if not fasta.is_file():
+        raise FileNotFoundError(f"FASTA does not exist: {fasta}")
+    if not motifs.is_file():
+        raise FileNotFoundError(f"motif file does not exist: {motifs}")
+    out_tsv.parent.mkdir(parents=True, exist_ok=True)
+    fimo_exe = str(find_tool("fimo", meme_bin))
+    inputs = [_positional(motifs), _positional(fasta)]
 
     if text:
-        cmd = [fimo_exe, "--text", "--thresh", str(thresh), str(motifs), str(fasta)]
+        cmd = [fimo_exe, "--text", "--thresh", thresh, *inputs]
         # Streamed beside out_tsv and renamed into place only after a zero exit.
         part = out_tsv.with_name(f".{out_tsv.name}.part")
         try:
-            with open(part, "w") as fh:
+            # A fixed name in a directory others may write to: whatever is at
+            # it -- a killed run's partial file, or a symlink planted to have
+            # FIMO's output overwrite its target -- is removed, and the file
+            # created anew ("x" is O_EXCL, which does not follow a symlink).
+            part.unlink(missing_ok=True)
+            with open(part, "x") as fh:
                 proc = subprocess.run(
-                    cmd, stdout=fh, stderr=subprocess.PIPE, text=True, check=False
+                    cmd, stdout=fh, stderr=subprocess.PIPE, check=False, **_STDERR
                 )
             _raise_if_failed(proc, cmd)
             part.replace(out_tsv)
@@ -222,7 +245,7 @@ def run_fimo(
             part.unlink(missing_ok=True)
         return out_tsv
 
-    workdir = out_tsv.parent / f".{out_tsv.stem}_fimo_oc"
+    workdir = _oc_workdir(out_tsv)
     produced = workdir / "fimo.tsv"
     # The work dir outlives the run, so an earlier run's fimo.tsv is still in
     # it. Removed first, the postcondition below can only pass on a table THIS
@@ -233,26 +256,105 @@ def run_fimo(
         "--oc",
         str(workdir),
         "--thresh",
-        str(thresh),
+        thresh,
         "--max-stored-scores",
         str(max_stored_scores),
-        str(motifs),
-        str(fasta),
+        *inputs,
     ]
     proc = subprocess.run(
-        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=False, **_STDERR
     )
     _raise_if_failed(proc, cmd)
     if not produced.is_file():
-        raise FimoError(
-            f"fimo exited 0 but wrote no {produced}\n  command: {' '.join(cmd)}"
-        )
-    with open(produced) as src, open(out_tsv, "w") as dst:
-        for line in src:
-            if line.startswith("#") or not line.strip():
-                continue  # FIMO's trailing provenance comments and blank line
-            dst.write(line)
+        msg = f"fimo exited 0 but wrote no {produced}\n  command: {' '.join(cmd)}"
+        if stderr := _stderr_tail(proc):
+            # The only account of why FIMO wrote nothing, if it gave one.
+            msg += f"\n  stderr: {stderr}"
+        raise FimoError(msg)
+    # FIMO copies sequence and motif names, and the paths in its trailer, byte
+    # for byte, so fimo.tsv need not be UTF-8: surrogateescape carries every
+    # byte through unchanged, and newline="" every line ending.
+    try:
+        with (
+            open(produced, **_RAW_TEXT) as src,
+            open(out_tsv, "w", **_RAW_TEXT) as dst,
+        ):
+            _copy_without_trailer(src, dst)
+    except BaseException:
+        # A copy that stopped part-way (a full disk, Ctrl-C) left a well-formed
+        # table with hits missing, which reads as this scan's result.
+        out_tsv.unlink(missing_ok=True)
+        raise
     return out_tsv
+
+
+# subprocess.run's stderr as text that cannot fail to decode. FIMO quotes an
+# offending input byte (a Latin-1 FASTA) verbatim; a strict decode raised
+# UnicodeDecodeError in place of the scan's result or FIMO's own complaint.
+_STDERR = {"encoding": "utf-8", "errors": "backslashreplace"}
+_RAW_TEXT = {"encoding": "utf-8", "errors": "surrogateescape", "newline": ""}
+
+
+def _thresh_arg(thresh: str | float) -> str:
+    """`thresh` as FIMO's `--thresh` argument; ValueError if FIMO would read 0.
+
+    FIMO parses it with C's atof, which reads a typo ("le-4" for 1e-4), any
+    other non-number, 0, a negative or NaN as 0, then exits 0 having reported
+    nothing -- the "no motif occurs anywhere" answer from a configuration slip.
+    Python's float() also accepts "_" and non-ASCII digits, where atof stops.
+    """
+    s = str(thresh)
+    try:
+        value = float(s) if s.isascii() and "_" not in s else math.nan
+    except ValueError:
+        value = math.nan
+    if not value > 0:  # not `value <= 0`: NaN fails both
+        raise ValueError(f"thresh must be a positive number, got {thresh!r}")
+    return s
+
+
+def _positional(path: Path) -> str:
+    """`path` as FIMO's positional argument. FIMO has no `--`, so a relative path
+    starting with "-" would be parsed as options; `./` makes it a file name."""
+    s = str(path)
+    return f"./{s}" if s.startswith("-") else s
+
+
+def _oc_workdir(out_tsv: Path) -> Path:
+    """FIMO's `--oc` directory for `out_tsv`, kept beside it between runs.
+
+    One per out_tsv NAME: two scans into one directory that shared it would
+    each copy out whichever fimo.tsv FIMO wrote last. A `.tsv` keeps the
+    `.<stem>_fimo_oc` it has always had; any other name gets
+    `.<name>.fimo_oc`, which cannot equal one of those (they end `_fimo_oc`).
+    """
+    if out_tsv.suffix == ".tsv":
+        return out_tsv.with_name(f".{out_tsv.stem}_fimo_oc")
+    return out_tsv.with_name(f".{out_tsv.name}.fimo_oc")
+
+
+def _copy_without_trailer(src: IO[str], dst: IO[str]) -> None:
+    """Copy fimo.tsv's table -- its header and hit rows -- to `dst`.
+
+    The comments around the table go: FIMO's provenance trailer after it (a
+    blank line, then `#` lines, to the end of the file), and any `#` or blank
+    line before it (FIMO 5.5.9 writes only the trailer when nothing passes).
+    A `#` line inside the table is a hit row: a motif named `#1` starts its
+    rows with `#`. So lines from a blank line on are held back, and written
+    only if a line that is neither blank nor `#` follows them.
+    """
+    held: list[str] = []
+    started = False  # a line of the table has been written
+    for line in src:
+        if not line.strip() or (line.startswith("#") and (held or not started)):
+            if started:
+                held.append(line)
+            continue
+        for kept in held:
+            dst.write(kept)
+        held.clear()
+        started = True
+        dst.write(line)
 
 
 def _stop(
@@ -281,12 +383,16 @@ def _dir_entry(p: Path) -> Path:
     return Path(os.path.realpath(p.parent)) / p.name
 
 
+def _stderr_tail(proc: subprocess.CompletedProcess) -> str:
+    return (proc.stderr or "").strip()[-2000:]
+
+
 def _raise_if_failed(proc: subprocess.CompletedProcess, cmd: list[str]) -> None:
     if proc.returncode != 0:
         raise FimoError(
             f"fimo exited {proc.returncode}\n"
             f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {(proc.stderr or '').strip()[-2000:]}"
+            f"  stderr: {_stderr_tail(proc)}"
         )
 
 
@@ -405,23 +511,6 @@ def _scan_order(
     return key
 
 
-def _checked_thresh(thresh: str | float) -> str:
-    """`thresh` as FIMO is given it, refused if FIMO would read it as zero.
-
-    FIMO takes `--thresh le-4` (a typo of 1e-4), `abc`, `0`, a negative or
-    `nan` as 0, exits 0 and reports no hit: "no motif occurs anywhere" from a
-    configuration slip. `not value > 0`, not `value <= 0`: NaN fails both. A
-    bool is refused too: float(True) is 1.0, but FIMO is handed "True".
-    """
-    try:
-        value = float(thresh)
-    except (TypeError, ValueError):
-        raise ValueError(f"thresh must be a positive number, got {thresh!r}") from None
-    if isinstance(thresh, bool) or not value > 0:
-        raise ValueError(f"thresh must be a positive number, got {thresh!r}")
-    return str(thresh)
-
-
 def run_fimo_parallel(
     fasta: str | os.PathLike,
     motifs: str | os.PathLike,
@@ -452,7 +541,7 @@ def run_fimo_parallel(
     outdir.mkdir(parents=True, exist_ok=True)
     merged = outdir / "fimo.tsv"
     merged.unlink(missing_ok=True)  # an earlier run's table is not this run's
-    thresh = _checked_thresh(thresh)
+    thresh = _thresh_arg(thresh)
     if not motifs.is_file():
         raise FileNotFoundError(f"motif file does not exist: {motifs}")
     records = _records_to_split(fasta, n_chunks)

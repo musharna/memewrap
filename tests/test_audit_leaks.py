@@ -395,13 +395,6 @@ _UTF8 = codecs.lookup(locale.getpreferredencoding(False)).name == "utf-8"
 
 
 @pytest.mark.skipif(not _UTF8, reason="the undecodable byte is undecodable in UTF-8")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "run_fimo --oc leaves a truncated out_tsv when fimo.tsv holds a byte the "
-        "locale cannot decode (fimo.py:208-212 writes out_tsv while reading)"
-    ),
-)
 def test_an_undecodable_fimo_tsv_leaves_no_partial_table(
     monkeypatch, inputs, bindir, tmp_path
 ):

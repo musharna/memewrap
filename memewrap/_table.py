@@ -24,6 +24,18 @@ missing, which is all MEME writes there.
 
 A row whose FIRST field begins with `#` is still indistinguishable from MEME's
 provenance and is dropped, as it was before.
+
+Those identifier bytes need not be UTF-8 (nor the locale's encoding): a motif
+file under a latin-1 directory, or a motif alt-ID with a latin-1 byte, reaches
+the table byte for byte, and `run_sea`/`run_ame` write it back exactly so. The
+table is therefore read as UTF-8 with surrogateescape, as `run_sea` decodes
+SEA's stdout: a byte that does not decode survives as a stand-in character, so
+the `DB` cell equals `str()` of the path the caller passed (`os.fsdecode`).
+
+A reader of a printed value must return the double nearest it. pandas' default
+float parser is correctly rounded from 3.1 on, which deprecates
+`float_precision`; before 3.1 it is not (AME's `1.62e-94` came back one ULP
+low), so there the floats are parsed with `float_precision="round_trip"`.
 """
 
 from __future__ import annotations
@@ -36,6 +48,14 @@ import pandas as pd
 
 # An empty cell, and what C's printf writes for a NaN.
 _NUMERIC_NA = ["", "nan", "-nan", "NaN", "-NaN"]
+
+# Correctly rounded float parsing: the default from pandas 3.1 (which warns on
+# `float_precision`), "round_trip" before it.
+_FLOAT_OPTIONS = (
+    {}
+    if tuple(int(part) for part in pd.__version__.split(".")[:2]) >= (3, 1)
+    else {"float_precision": "round_trip"}
+)
 
 
 def csv_options(
@@ -54,6 +74,7 @@ def csv_options(
         "keep_default_na": False,
         "na_values": {c: [""] if c in text_columns else _NUMERIC_NA for c in columns},
         "dtype": {**{c: str for c in text_columns}, **(dtype or {})},
+        **_FLOAT_OPTIONS,
     }
 
 
@@ -68,10 +89,19 @@ def read_meme_table(
     to drop those lines, which pandas' `comment=` cannot do without also
     cutting rows at a `#` inside a field.
     """
-    with open(path) as fh:
+    with open(path, encoding="utf-8", errors="surrogateescape") as fh:
         lines = [line for line in fh if not line.startswith("#")]
     header = next((line for line in lines if line.strip()), "")
-    columns = header.rstrip("\r\n").split("\t") if header else []
+    if not header:
+        # A 0-byte file (or one of provenance and blank lines only) has no
+        # table at all; pandas would say "No columns to parse from file",
+        # which does not name the file.
+        raise ValueError(f"{path} is not a MEME results table: it has no header line")
+    columns = header.rstrip("\r\n").split("\t")
+    # pandas encodes the text back to UTF-8 to parse it; the same error
+    # handler lets the stand-in characters through, byte for byte.
     return pd.read_csv(
-        io.StringIO("".join(lines)), **csv_options(columns, text_columns, dtype)
+        io.StringIO("".join(lines)),
+        encoding_errors="surrogateescape",
+        **csv_options(columns, text_columns, dtype),
     )

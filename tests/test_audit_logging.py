@@ -395,14 +395,7 @@ _NO_STDERR = (
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param(
-            "streme",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="streme.py:171 " + _NO_STDERR.format(and_cmd=" and command"),
-            ),
-        ),
+        "streme",
         pytest.param(
             "tomtom",
             marks=pytest.mark.xfail(
@@ -411,14 +404,7 @@ _NO_STDERR = (
                 reason="tomtom.py:116 " + _NO_STDERR.format(and_cmd=" and command"),
             ),
         ),
-        pytest.param(
-            "fimo_oc",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="fimo.py:205 " + _NO_STDERR.format(and_cmd=""),
-            ),
-        ),
+        "fimo_oc",
         "sea",
         "ame",
     ],
@@ -514,14 +500,6 @@ def test_a_failed_chunk_names_the_command_that_failed(tmp_path, fake, monkeypatc
         assert run_fimo_parallel(fa, t, out, meme_bin=fake.bindir).is_file()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "tools.py:94 an existing but non-executable candidate is reported as "
-        "'not found', without naming the file it rejected or why"
-    ),
-)
 def test_a_rejected_non_executable_tool_is_named_not_reported_missing(
     tmp_path, monkeypatch
 ):

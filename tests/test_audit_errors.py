@@ -412,22 +412,20 @@ STALE_ON_LOOKUP = {
         "tomtom.tsv (:106), so a missing binary raises and leaves the earlier "
         "run's table, against 'A run that raises leaves no tomtom.tsv'"
     ),
-    "fimo": (
-        "run_fimo looks fimo up (fimo.py:167) before removing an earlier out_tsv "
-        "(:171), so a missing binary raises and leaves the earlier run's table, "
-        "against 'A run that raises leaves nothing at out_tsv'"
-    ),
 }
 
 
 @pytest.mark.parametrize(
     "tool",
     [
-        pytest.param(
-            t,
-            marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
-        )
-        for t, why in STALE_ON_LOOKUP.items()
+        *(
+            pytest.param(
+                t,
+                marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
+            )
+            for t, why in STALE_ON_LOOKUP.items()
+        ),
+        "fimo",
     ],
 )
 def test_a_missing_binary_does_not_leave_an_earlier_table_in_place(
@@ -494,10 +492,14 @@ EXTRA_BUG = (
     "its usage text, and real SEA (fixed on main by d78ef47) exited 0 with the "
     "seed never applied"
 )
-# The refusal main's d78ef47 gave run_sea, whole. STREME and AME have none yet,
-# so for them the test asks only for a TypeError that names `extra`.
+# The refusal main's d78ef47 gave run_sea, and run_streme's, whole. AME has none
+# yet, so for it the test asks only for a TypeError that names `extra`.
 EXTRA_REFUSAL = {
     "sea": (
+        "extra must be a list of arguments, got a str: '--seed 7'; "
+        "pass ['--seed 7'], or split it into separate items"
+    ),
+    "streme": (
         "extra must be a list of arguments, got a str: '--seed 7'; "
         "pass ['--seed 7'], or split it into separate items"
     ),
@@ -718,6 +720,7 @@ def test_streme_failures_carry_the_command_and_what_streme_said(tmp_path, meme):
         run_streme(i.p, i.c, out, meme_bin=meme.bindir)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(meme.argvs[-1])}\n  stderr: "
     )
 
 
@@ -1043,14 +1046,6 @@ def test_sea_failures_carry_the_command_and_seas_complaint(tmp_path, meme):
     assert not (out / "sea.tsv").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_sea(text=False): when SEA exits non-zero it raises but leaves the "
-        "header-only sea.tsv SEA wrote, which read_sea reads as 'nothing enriched'"
-    ),
-)
 def test_a_failed_oc_run_of_sea_leaves_no_table(tmp_path, meme):
     """sea.py:223-228. Observed on bioconda MEME 5.5.9: `sea --oc` exits 1 with
     the broken-template FATAL and leaves sea.tsv = SEA_HEADER (116 bytes). The
@@ -1121,14 +1116,6 @@ def test_the_wrong_tools_table_is_refused_naming_file_and_columns(
         pytest.param(read_sea, SEA_HEADER, id="read_sea"),
         pytest.param(read_ame, AME_HEADER, id="read_ame"),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "read_sea/read_ame on a 0-byte file leak pandas' EmptyDataError "
-        "'No columns to parse from file', which does not name the file"
-    ),
 )
 def test_an_empty_file_is_refused_naming_it(tmp_path, reader, header):
     """sea.py:265 -> _table.py:75-77. Every other refusal of

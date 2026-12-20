@@ -367,11 +367,6 @@ def test_an_empty_MEME_BIN_means_unset_and_PATH_alone_is_searched(env, monkeypat
     assert find_tool("streme") == on_path
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="meme_bin='' searches the current directory, where MEME_BIN='' means unset",
-)
 def test_an_empty_meme_bin_argument_means_unset_like_an_empty_MEME_BIN(
     env, monkeypatch
 ):
@@ -654,10 +649,10 @@ def test_run_tomtom_and_match_count_defaults(env, meme_bin, inputs, tmp_path):
     ]
 
     # match_count runs TOMTOM permissively (1.0, no-ssc) and filters at 0.1,
-    # into a directory named for the target's parent, beside the query.
+    # into a directory named for the target's directory and file, beside the query.
     env.calls.clear()
     assert match_count(db, db) == 2  # PLANTED1 and DECOY1 self-match, q < 1e-3
-    default_out = db.parent / f"tomtom_vs_{db.parent.name}"
+    default_out = db.parent / f"tomtom_vs_{db.parent.name}_{db.stem}"
     assert env.calls == [
         [
             exe,
@@ -931,8 +926,10 @@ FIMO_ZERO_THRESHOLDS = ["le-4", "abc", 0, -1e-4, math.nan]
 
 @pytest.mark.xfail(
     strict=True,
-    raises=DID_NOT_RAISE,
-    reason="run_fimo passes a thresh FIMO reads as 0; the scan returns 'no hits'",
+    raises=ValueError,
+    reason="run_fimo now refuses a thresh FIMO reads as 0, but this test's "
+    "'Today:' block still asserts the old 'no hits' result for those same "
+    "thresholds, so it stops there; drop that block, then this marker",
 )
 def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
     env, meme_bin, inputs, tmp_path
@@ -984,11 +981,6 @@ def test_run_fimo_parallel_refuses_a_threshold_fimo_reads_as_zero(
     assert env.calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="run_fimo passes max_stored_scores < 1, which FIMO ignores: no cap at all",
-)
 def test_run_fimo_refuses_a_max_stored_scores_below_one(
     env, meme_bin, inputs, tmp_path
 ):

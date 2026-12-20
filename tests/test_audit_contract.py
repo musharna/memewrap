@@ -272,11 +272,6 @@ def test_find_verify_require_return_the_documented_shapes(meme_bin):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="find_tool(meme_bin='') searches the current working directory "
-    "(Path('') is '.'), while an empty MEME_BIN is treated as unset",
-)
 def test_an_empty_meme_bin_is_unset_like_an_empty_MEME_BIN(tmp_path, monkeypatch):
     cwd = tmp_path / "cwd"
     cwd.mkdir()
@@ -477,12 +472,6 @@ def test_match_count_counts_distinct_queries_strictly_below_q_thresh(
     assert len(fake_run.argvs) == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named from the target's PARENT "
-    "directory only, so targets that share a directory (db/null_1.meme, "
-    "db/null_2.meme) write into one tomtom_vs_db and overwrite each other",
-)
 def test_match_count_default_outdirs_differ_for_targets_in_one_directory(
     tmp_path, meme_bin, fake_run
 ):
@@ -584,12 +573,6 @@ def test_a_fimo_rerun_that_writes_no_table_raises_instead_of_returning_the_last(
     assert not out.exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_fimo raises FileNotFoundError / MemeToolNotFound before it "
-    "removes out_tsv, so the earlier run's table survives a run that raised, "
-    "against 'A run that raises leaves nothing at out_tsv'",
-)
 @pytest.mark.parametrize("cause", ["missing FASTA", "missing tool"])
 def test_a_fimo_run_that_raises_before_launch_leaves_nothing_at_out_tsv(
     tmp_path, meme_bin, fake_run, cause

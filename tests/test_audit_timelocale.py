@@ -381,13 +381,6 @@ def test_tomtom_failure_quoting_a_non_utf8_path_is_a_TomtomError(tmp_path, fake_
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_sea decodes SEA's stdout as strict UTF-8; its DB column and "
-    "provenance line quote the motif path, so a SUCCESSFUL run on a non-UTF-8 "
-    "path raises UnicodeDecodeError",
-)
 def test_sea_success_with_a_non_utf8_motif_path_returns_the_table(tmp_path, fake_meme):
     def reply(d: Path) -> tuple[Path, Path, bytes]:
         p, _ = _fastas(d)
@@ -414,13 +407,6 @@ def test_sea_success_with_a_non_utf8_motif_path_returns_the_table(tmp_path, fake
     assert set(df["DB"]) <= _decodings(_b(str(db)))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_ame decodes AME's stdout as strict UTF-8; its motif_DB column "
-    "quotes the motif path, so a SUCCESSFUL run on a non-UTF-8 path raises "
-    "UnicodeDecodeError",
-)
 def test_ame_success_with_a_non_utf8_motif_path_returns_the_table(tmp_path, fake_meme):
     def reply(d: Path) -> tuple[Path, Path, Path, bytes]:
         p, c = _fastas(d)
@@ -444,19 +430,111 @@ def test_ame_success_with_a_non_utf8_motif_path_returns_the_table(tmp_path, fake
     assert set(df["motif_DB"]) <= _decodings(_b(str(db)))
 
 
+_READ_SEA_CHILD = """
+import json, locale, sys
+from memewrap import read_sea
+out = {"codec": locale.getpreferredencoding(False)}
+for tsv in sys.argv[1:]:
+    try:
+        df = read_sea(tsv)
+        out[tsv] = {"DB": list(df["DB"]), "EVALUE": list(df["EVALUE"])}
+    except Exception as e:
+        out[tsv] = {"error": repr(e)}
+print(json.dumps(out))
+"""
+
+
+def _locale_env(tmp_path: Path, which: str) -> tuple[dict[str, str], str]:
+    """The environment of a child whose locale codec is not UTF-8, and that codec.
+
+    "C" is ASCII; "latin1" is ISO-8859-1, built with localedef into a private
+    LOCPATH (no root needed). The latin-1 one matters because its codec, unlike
+    ASCII, turns MEME's UTF-8 bytes into DIFFERENT characters rather than
+    undecodable ones."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "PYTHON"))}
+    env.update(
+        PYTHONCOERCECLOCALE="0",
+        PYTHONUTF8="0",
+        PYTHONPATH=str(Path(memewrap.__file__).resolve().parent.parent),
+    )
+    # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, it makes the
+    # child's trampolines look up a mutmut config the child cannot find (see
+    # test_fimo's EMFILE probe). Hits in a child never reach mutmut: run the
+    # original code there. A named mutant is still inherited, and checked.
+    if env.get("MUTANT_UNDER_TEST") == "stats":
+        env["MUTANT_UNDER_TEST"] = ""
+    if which == "C":
+        env.update(LC_ALL="C", LANG="C")
+        return env, "ANSI_X3.4-1968"
+    locpath = tmp_path / "locales"
+    locpath.mkdir()
+    try:
+        built = _REAL_RUN(
+            ["localedef", "-i", "en_US", "-f", "ISO-8859-1", str(locpath / "l1")],
+            capture_output=True,
+            check=False,
+        )
+    except OSError as e:
+        pytest.skip(f"localedef is not runnable here: {e!r}")
+    if not (locpath / "l1").is_dir():
+        pytest.skip(f"localedef could not build ISO-8859-1: {built.stderr!r}")
+    env.update(LOCPATH=str(locpath), LC_ALL="l1", LANG="l1")
+    return env, "ISO-8859-1"
+
+
+@pytest.mark.parametrize("which", ["C", "latin1"])
+def test_read_sea_decodes_the_table_as_utf8_under_a_non_utf8_locale(tmp_path, which):
+    """read_meme_table reads MEME's bytes as UTF-8 with surrogateescape, as
+    run_sea writes them, whatever the locale: a UTF-8 motif path is still
+    `café`, and a latin-1 byte survives as its stand-in character."""
+    tables = {
+        "ascii.tsv": b"plain/db.meme",  # positive control
+        "utf8.tsv": b"caf\xc3\xa9/db.meme",
+        "latin1.tsv": b"caf\xe9/db.meme",
+    }
+    for name, db in tables.items():
+        (tmp_path / name).write_bytes(
+            _sea_tsv("DBPATH", "--text").encode().replace(b"DBPATH", db)
+        )
+    env, codec = _locale_env(tmp_path, which)
+    proc = _REAL_RUN(
+        [sys.executable, "-X", "utf8=0", "-c", _READ_SEA_CHILD]
+        + [str(tmp_path / name) for name in tables],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    got = json.loads(proc.stdout)
+    # Precondition: the child's locale codec is the non-UTF-8 one asked for.
+    assert got["codec"] == codec, got
+    evalues = [2.16e-76, 1.98]
+    assert got[str(tmp_path / "ascii.tsv")] == {
+        "DB": ["plain/db.meme"] * 2,
+        "EVALUE": evalues,
+    }
+    assert got[str(tmp_path / "utf8.tsv")] == {
+        "DB": ["café/db.meme"] * 2,
+        "EVALUE": evalues,
+    }
+    assert got[str(tmp_path / "latin1.tsv")] == {
+        "DB": ["caf\udce9/db.meme"] * 2,
+        "EVALUE": evalues,
+    }
+    # This process (UTF-8 mode under pytest) reads the same three tables the
+    # same way: the result does not depend on the locale.
+    for name in tables:
+        df = read_sea(tmp_path / name)
+        here = {"DB": list(df["DB"]), "EVALUE": list(df["EVALUE"])}
+        assert here == got[str(tmp_path / name)], name
+
+
 def _fimo_oc_writes(argv: list[str]) -> dict[Path, bytes]:
     """`fimo --oc DIR ...` writes DIR/fimo.tsv: rows, then a trailer echoing argv."""
     oc = Path(argv[argv.index("--oc") + 1])
     return {oc / "fimo.tsv": _b(FIMO_OC_ROWS + _fimo_oc_trailer(" ".join(argv[1:])))}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_fimo (--oc) copies fimo.tsv through open() in text mode; FIMO's "
-    "provenance trailer quotes the paths, so a SUCCESSFUL scan under a non-UTF-8 "
-    "directory raises UnicodeDecodeError before the trailer is stripped",
-)
 def test_fimo_oc_success_under_a_non_utf8_directory_writes_the_rows(
     tmp_path, fake_meme
 ):
@@ -523,7 +601,7 @@ def test_match_count_under_a_non_utf8_directory_counts(tmp_path, fake_meme):
     # Positive control: one query motif matches, at q = 6.1e-05 < 0.1.
     n = match_count(for_positive, for_positive, meme_bin=fake_meme.bindir)
     assert n == 1
-    oc = for_positive.parent / f"tomtom_vs_{for_positive.parent.name}"
+    oc = for_positive.parent / f"tomtom_vs_{for_positive.parent.name}_planted"
     assert fake_meme.argvs.pop()[1:3] == ["-oc", str(oc)]
 
     q = _latin1_dir(tmp_path) / "planted.meme"
@@ -698,9 +776,8 @@ def _run_in_c_locale(tmp_path: Path, case: str, header: str) -> dict:
         PYTHONPATH=str(Path(memewrap.__file__).resolve().parent.parent),
     )
     # mutmut's stats pass sets MUTANT_UNDER_TEST=stats; inherited, every
-    # trampoline in this child looks up a mutmut config the child cannot find
-    # and raises before the code under test runs (as in test_fimo's EMFILE
-    # probe). A child's hits never reach mutmut anyway: run the original code.
+    # trampoline in this child looks up a mutmut config it cannot find and
+    # raises before the code under test (see test_fimo.py). Run the original.
     if env.get("MUTANT_UNDER_TEST") == "stats":
         env["MUTANT_UNDER_TEST"] = ""
     proc = _REAL_RUN(
@@ -737,12 +814,12 @@ _LOCALE_CODEC = pytest.mark.xfail(
 )
 
 
-# split_fasta and merge_fimo_tsvs were fixed by the fimo.py fix wave (UTF-8,
-# not the locale codec); run_fimo and read_tomtom still take the locale codec.
+# run_fimo, split_fasta and merge_fimo_tsvs read and write UTF-8, not the
+# locale codec; read_tomtom still takes the locale codec.
 @pytest.mark.parametrize(
     "case",
     [
-        pytest.param("run_fimo", marks=_LOCALE_CODEC),
+        "run_fimo",
         "split_fasta",
         "merge_fimo_tsvs",
         pytest.param("read_tomtom", marks=_LOCALE_CODEC),

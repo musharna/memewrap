@@ -624,11 +624,6 @@ def _tt_ids(root: Path, column: str) -> list[str]:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is keyed on the target's parent dir only, "
-    "so two targets in one directory share it and the second run overwrites the first",
-)
 def test_targets_in_one_directory_do_not_share_a_default_outdir(tmp_path):
     """The permutation-test shape the docstring names: one query, an observed
     target and null targets, all `.meme` files in one `db/` directory. The
