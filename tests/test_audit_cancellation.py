@@ -273,11 +273,6 @@ _AME_OC_LEAVES = (
     "run_ame(text=False) never removes ame.tsv after a failed launch, so an AME "
     "killed or interrupted mid-write leaves a partial table that starts rank\\t"
 )
-_STREME_KI_LEAVES = (
-    "run_streme removes streme.txt after a non-zero exit but not when "
-    "subprocess.run raises (KeyboardInterrupt), so an interrupted STREME's "
-    "streme.txt survives, against its docstring"
-)
 
 
 def _xf(reason: str):
@@ -288,7 +283,7 @@ ENDINGS = [
     pytest.param(w, e, id=f"{w}-{e}", marks=marks)
     for w, e, marks in [
         ("streme", "killed", ()),
-        ("streme", "interrupt", _xf(_STREME_KI_LEAVES)),
+        ("streme", "interrupt", ()),
         ("tomtom", "killed", _xf(_TOMTOM_LEAVES)),
         ("tomtom", "interrupt", _xf(_TOMTOM_LEAVES)),
         ("sea_text", "killed", ()),
@@ -773,7 +768,6 @@ STREME_STUB = _stub(
 )
 
 
-@_xf(_STREME_KI_LEAVES)
 def test_real_sigint_after_streme_wrote_its_table_leaves_no_table(
     inputs, tmp_path, monkeypatch, sigint_when
 ):

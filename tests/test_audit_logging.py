@@ -395,14 +395,7 @@ _NO_STDERR = (
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param(
-            "streme",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="streme.py:171 " + _NO_STDERR.format(and_cmd=" and command"),
-            ),
-        ),
+        "streme",
         pytest.param(
             "tomtom",
             marks=pytest.mark.xfail(

@@ -6,6 +6,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **`run_streme` interrupted mid-run no longer leaves a 0-byte `streme.txt`.** STREME
+  truncates `streme.txt` before it reads a sequence, and the file was removed only
+  after a non-zero exit. Ctrl-C (`KeyboardInterrupt`) or any other exception out of
+  `subprocess.run` left it behind, where it reads as "no motifs found". It is now
+  removed however a launched run fails; the exception reaches the caller unchanged.
+- **`run_streme`'s "exited 0 but wrote no streme.txt" error carries the command and
+  STREME's stderr**, as its non-zero-exit error already did. They were dropped, and
+  stderr is the only place STREME says why it wrote nothing.
+- **`run_streme` refuses `extra` given as one string** (`TypeError`, as `run_sea`
+  does) instead of sending each character as its own argument. An empty string still
+  adds nothing.
+- **`run_streme` takes a primary or control FASTA whose relative name starts with
+  `-`.** STREME hands the control to `fasta-get-markov`, which read `-c.fa` as an
+  option, so the run failed. Such paths are now sent as `./-c.fa`; the returned path
+  is unchanged.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
