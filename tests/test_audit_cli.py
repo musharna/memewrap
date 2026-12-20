@@ -535,12 +535,6 @@ def test_hook_exit_status_and_streams(tmp_path, monkeypatch, capsys):
     assert out == f"{bare}:2: bare str.replace() discards its result (silent no-op)\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="guardrails-hooks.py decodes every file as UTF-8, ignoring a PEP 263 "
-    "coding cookie, so a valid latin-1 source crashes the hook (exit 1, traceback)",
-)
 def test_hook_passes_a_valid_source_file_declared_latin_1(
     tmp_path, monkeypatch, capsys
 ):
