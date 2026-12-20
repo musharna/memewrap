@@ -36,8 +36,10 @@ against (`pl5321he99cc7f_1`, reproduced on a fresh CI install) ships a `sea_temp
 and leaves a header-only `sea.tsv` behind -- which, per the section above, is
 indistinguishable from "nothing was enriched" to anything that reads the file
 without checking the exit status. The same build of `ame` fails the same way.
-`text=False` is available for installs where the template is intact, and the
-non-zero exit is raised as `SeaError` with that stderr, never swallowed.
+`text=False` is available for installs where the template is intact; the
+non-zero exit is raised as `SeaError` with that stderr, never swallowed, and
+the `sea.tsv` SEA wrote before failing is removed, so a run that raises leaves
+no table behind.
 
 ## Underflow
 
@@ -188,7 +190,7 @@ def run_sea(
     cmd += ["--text"] if text else ["--oc", str(outdir)]
     cmd += ["--p", str(primary)]
     if control is not None:
-        cmd += ["--n", str(control)]
+        cmd += ["--n", _control_arg(control)]
     for m in motif_files:
         cmd += ["--m", str(m)]
     if thresh is not None:
@@ -203,6 +205,26 @@ def run_sea(
     if extra:
         cmd += list(extra)
 
+    try:
+        return _run(cmd, tsv, text)
+    except BaseException:
+        # Under --oc SEA writes sea.tsv itself, and a failing run (the broken
+        # HTML template; a kill) leaves a header-only one, which read_sea reads
+        # as "nothing enriched". Whatever stops this run, it leaves no table.
+        tsv.unlink(missing_ok=True)
+        raise
+
+
+def _control_arg(path: str | os.PathLike) -> str:
+    """`path` as the value of `--n`. SEA's own getopt takes any value there, but
+    SEA hands the control on to fasta-get-markov, which reads a relative path
+    starting with "-" as an option (5.5.9: "unrecognized option '-c.fa'", exit
+    1); `./` makes it a file name."""
+    s = str(path)
+    return f"./{s}" if s.startswith("-") else s
+
+
+def _run(cmd: list[str], tsv: Path, text: bool) -> Path:
     # SEA copies motif names and file paths into its stdout and stderr byte
     # for byte, and they need not be UTF-8 (nor the locale's encoding). With
     # surrogateescape, a byte that does not decode survives as a stand-in

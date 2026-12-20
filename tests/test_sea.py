@@ -969,3 +969,50 @@ def test_a_missing_sea_binary_is_a_setup_error_and_writes_nothing(
     with pytest.raises(MemeToolNotFound, match="'sea'"):
         run_sea(p, motif_db, tmp_path / "o", control=c)
     assert not (tmp_path / "o" / "sea.tsv").exists()
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_failed_oc_run_leaves_no_header_only_table(
+    tmp_path, primary_fasta, control_fasta, enrichment_db
+):
+    """The bioconda 5.5.9 build's `sea --oc` writes a header-only sea.tsv, then
+    exits 1 on its HTML template. That file reads as "nothing enriched", so a
+    run that raises must not leave it. On an intact install the run succeeds
+    and the table is SEA's, which is checked instead."""
+    out = tmp_path / "oc"
+    good = run_sea(primary_fasta, enrichment_db, out, control=control_fasta)
+    # Positive control. SEA's default threshold (E <= 10) reports the decoy too.
+    assert read_sea(good)["ID"].tolist() == ["PLANTED1", "DECOY1"]
+
+    try:
+        tsv = run_sea(
+            primary_fasta, enrichment_db, out, control=control_fasta, text=False
+        )
+    except SeaError as e:
+        assert BROKEN_TEMPLATE in str(e), f"sea --oc failed for another reason: {e}"
+        assert not good.exists(), f"a run that raised left {good.read_text()!r}"
+        return
+    assert read_sea(tsv)["ID"].tolist() == ["PLANTED1", "DECOY1"]
+
+
+@requires_enrichment
+@pytest.mark.meme
+def test_a_control_whose_relative_name_starts_with_a_dash_reaches_sea(
+    tmp_path, monkeypatch, primary_fasta, control_fasta, enrichment_db
+):
+    """SEA passes the control on to fasta-get-markov, which on 5.5.9 rejects a
+    bare `-c.fa` as "unrecognized option" and SEA exits 1. The same file under a
+    plain name is the positive control."""
+    monkeypatch.chdir(tmp_path)
+    Path("c.fa").write_bytes(control_fasta.read_bytes())
+    Path("-c.fa").write_bytes(control_fasta.read_bytes())
+
+    plain = run_sea(primary_fasta, enrichment_db, "plain", control=Path("c.fa"))
+    dash = run_sea(primary_fasta, enrichment_db, "dash", control=Path("-c.fa"))
+    assert dash == Path("dash/sea.tsv")
+    p_plain, p_dash = (
+        read_sea(t).set_index("ID").loc["PLANTED1", "PVALUE"] for t in (plain, dash)
+    )
+    assert p_plain < 1e-20
+    assert p_dash == p_plain

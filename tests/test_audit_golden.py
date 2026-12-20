@@ -270,7 +270,8 @@ def test_tool_lookup_messages_are_pinned_whole(tmp_path, monkeypatch):
     with pytest.raises(MemeToolNotFound) as e:
         find_tool("fimo", d)
     assert str(e.value) == (
-        f"MEME-suite tool 'fimo' not found (searched: {d}, PATH). Point at the "
+        f"MEME-suite tool 'fimo' rejected: {d / 'fimo'} exists but is not "
+        f"executable (searched: {d}, PATH). Point at the "
         "install with the MEME_BIN environment variable or the meme_bin= "
         "argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
     )
@@ -453,13 +454,6 @@ def _table_naming_target(argv: list[str]) -> str:
     return TT_HEADER + f"Q1\t{target}\t0\t1e-06\t1e-04\t0.001\t8\tA\tA\t+\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tomtom.py:206 match_count's default outdir is keyed on the target's "
-    "DIRECTORY, so two targets in one directory share an outdir and the second "
-    "comparison overwrites the first's tomtom.tsv",
-)
 def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake, bindir):
     (q,) = _files(tmp_path / "q", "query.meme")
     fake.writes = {"tomtom.tsv": _table_naming_target}
@@ -569,6 +563,7 @@ def test_run_streme_failure_messages_and_what_each_leaves(tmp_path, fake, bindir
         run_streme(p, c, out, meme_bin=bindir)
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(argv)}\n  stderr: "
     )
 
 
@@ -771,16 +766,7 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
 @pytest.mark.parametrize(
     "tool",
     [
-        pytest.param(
-            "sea",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="sea.py:223 run_sea(text=False) raises SeaError on a "
-                "non-zero exit but leaves the header-only sea.tsv SEA wrote, "
-                "which reads as 'nothing enriched'",
-            ),
-        ),
+        "sea",
         "ame",
     ],
 )

@@ -143,11 +143,6 @@ def _tomtom_writes_header_only(cmd):
     return 0, "", ""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named for the target's parent "
-    "directory, so targets in one directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_default_outdirs_are_distinct_for_targets_in_one_directory(
     tmp_path, fake_tomtom
 ):
@@ -273,7 +268,10 @@ def test_run_fimo_does_not_return_an_earlier_calls_table(
     # The second call: FIMO exits 0 and writes no table.
     second = tmp_path / "run" / second_out
     fake_fimo_oc.table = None
-    produced = second.parent / ".hits_fimo_oc" / "fimo.tsv"
+    # Each out_tsv name has its own work dir (two scans into one directory must
+    # not share one), so for hits.txt there is no earlier fimo.tsv to find.
+    workdir = {"hits.tsv": ".hits_fimo_oc", "hits.txt": ".hits.txt.fimo_oc"}
+    produced = second.parent / workdir[second_out] / "fimo.tsv"
     with pytest.raises(FimoError) as e:
         # Today this returns `second`, holding the first call's s1 hit.
         run_fimo(fa, db, second, meme_bin=bindir)
@@ -367,8 +365,9 @@ def fake_streme(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "how",
     [
+        # No meme_bin="" case: an empty meme_bin is unset like an empty MEME_BIN
+        # (tests/test_audit_config.py), so it no longer names the cwd at all.
         pytest.param({"meme_bin": "."}, id="meme_bin-dot"),
-        pytest.param({"meme_bin": ""}, id="meme_bin-empty"),
         pytest.param({"env": "."}, id="MEME_BIN-dot"),
     ],
 )

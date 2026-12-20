@@ -311,12 +311,6 @@ def test_tomtom_a_run_that_writes_its_table_then_fails_leaves_no_table(
     assert _listing(out) == [], f"after TomtomError outdir holds {_listing(out)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir is named for the target's directory "
-    "only, so two targets in one directory share it and the second overwrites "
-    "the first's tomtom.tsv",
-)
 def test_match_count_two_targets_in_one_directory_do_not_share_an_outdir(
     tmp_path, fake_run
 ):
@@ -667,11 +661,6 @@ def test_sea_retry_to_exhaustion_leaves_no_table_then_a_retry_succeeds(
     assert fake_run.argvs == [expected] * 5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea --oc leaves the header-only sea.tsv a failing SEA wrote, "
-    "which reads as 'nothing enriched'",
-)
 def test_sea_oc_a_failed_run_leaves_no_table(tmp_path, fake_run):
     """sea.py:223-228. On the bioconda 5.5.9 build the module docstring names,
     `sea --oc` writes a header-only sea.tsv, then fails on its HTML template and

@@ -532,7 +532,7 @@ def test_streme_motifs_pass_the_database_check_and_are_counted_by_tomtom(meme, i
     )
 
     assert match_count(streme_txt, inputs.db, q_thresh=0.1, meme_bin=bindir) == 1
-    tt_out = out / "tomtom_vs_db"
+    tt_out = out / "tomtom_vs_db_planted"
     assert meme.argvs[-1] == [
         meme.exe("tomtom"),
         *("-oc", str(tt_out), "-no-ssc", "-thresh", "1.0", "-dist", "ed"),
@@ -810,11 +810,6 @@ def test_a_failed_rerun_raises_its_own_error_and_leaves_no_earlier_table(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's directory name, so targets in one directory overwrite each other's tomtom.tsv",
-)
 def test_match_count_keeps_each_targets_detail_when_targets_share_a_directory(
     meme, tmp_path
 ):
@@ -982,11 +977,6 @@ def test_a_repeated_gene_id_gets_its_scores_in_every_row(meme, inputs):
     assert X.tolist() == [[16.0], [12.25], [16.0]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="run_fimo's --oc copy drops every line starting with '#', so hits of a motif whose ID starts with '#' vanish",
-)
 def test_a_motif_id_starting_with_hash_survives_the_default_scan(meme, inputs):
     """fimo.py:210. FIMO's provenance trailer follows a blank line at the end of
     fimo.tsv, but run_fimo strips every `#` line, and a data row for motif `#1`

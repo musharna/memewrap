@@ -23,7 +23,6 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -72,23 +71,6 @@ def _fimo_row(motif: str, seq: str, score: float) -> str:
 
 def _tt_row(query: str, target: str, q_value: str) -> str:
     return f"{query}\t{target}\t0\t1e-06\t1e-04\t{q_value}\t8\tACGTACGT\tACGTACGT\t+\n"
-
-
-def _name_too_long_leaks() -> bool:
-    """True where Path.is_file() raises ENAMETOOLONG instead of returning False.
-
-    Pure stdlib, so it is safe at collection time. Before Python 3.14
-    pathlib ignored only ENOENT/ENOTDIR/EBADF/ELOOP; the verify_meme_db bug
-    below that rests on it exists only where this is True.
-    """
-    try:
-        Path(tempfile.gettempdir(), "a" * 300).is_file()
-    except OSError:
-        return True
-    return False
-
-
-NAME_TOO_LONG_LEAKS = _name_too_long_leaks()
 
 
 # --------------------------------------------------------------------------
@@ -235,12 +217,6 @@ def test_an_empty_meme_bin_environment_variable_falls_back_to_path(
     assert find_tool("streme") == tmp_path / "cwd" / "streme"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tools.py:61 meme_bin='' becomes Path('.'), so find_tool runs ./streme "
-    "from the cwd before PATH, while MEME_BIN='' is treated as unset",
-)
 def test_an_empty_meme_bin_argument_falls_back_to_path_like_the_variable(
     tmp_path, monkeypatch
 ):
@@ -311,13 +287,6 @@ def test_a_version_header_without_a_number_has_no_version(tmp_path):
     assert verify_meme_db(bad).meme_version is None
 
 
-@pytest.mark.xfail(
-    NAME_TOO_LONG_LEAKS,
-    strict=True,
-    raises=OSError,
-    reason="motifdb.py:81 Path.is_file() raises ENAMETOOLONG on Python < 3.14, so "
-    "verify_meme_db (documented 'Does not raise') leaks OSError for a long name",
-)
 def test_verify_meme_db_reports_a_very_long_path_as_absent(tmp_path):
     missing = tmp_path / "absent.meme"
     assert verify_meme_db(missing) == MotifDb(
@@ -524,12 +493,6 @@ def test_match_count_default_outdir_is_named_for_the_targets_parent(tmp_path, me
     assert ocs == [str(tmp_path / "tomtom_vs_run_a"), str(tmp_path / "tomtom_vs_run_b")]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="tomtom.py:206 default outdir keys only on target.parent.name, so "
-    "targets nulls/null_0.meme and nulls/null_1.meme share one outdir and overwrite",
-)
 def test_match_count_default_outdir_differs_for_targets_in_one_directory(
     tmp_path, meme
 ):
@@ -680,14 +643,21 @@ def test_feature_matrix_matches_numeric_looking_sequence_names(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_run_fimo_passes_zero_and_tiny_thresholds_verbatim(tmp_path, meme):
+def test_run_fimo_passes_the_smallest_thresholds_verbatim(tmp_path, meme):
     fa, m = _fa(tmp_path), _motifs(tmp_path)
     out = tmp_path / "hits.tsv"
     meme.outputs["fimo"] = {
         "files": {"fimo.tsv": FIMO_HEADER + _fimo_row("M1", "s0", 4.0) + "\n# c\n"},
         "stdout": FIMO_HEADER + _fimo_row("M1", "s0", 4.0),
     }
-    run_fimo(fa, m, out, thresh=0, max_stored_scores=0, meme_bin=meme.bindir)
+    # FIMO reads --thresh 0 as "report nothing" and ignores --max-stored-scores
+    # 0 (test_audit_config), so run_fimo refuses both before a launch.
+    with pytest.raises(ValueError, match=r"^thresh must be a positive number"):
+        run_fimo(fa, m, out, thresh=0, meme_bin=meme.bindir)
+    with pytest.raises(ValueError, match=r"^max_stored_scores must be >= 1, got 0$"):
+        run_fimo(fa, m, out, max_stored_scores=0, meme_bin=meme.bindir)
+    assert meme.argvs == []
+    run_fimo(fa, m, out, thresh=5e-324, max_stored_scores=1, meme_bin=meme.bindir)
     assert out.read_text() == FIMO_HEADER + _fimo_row("M1", "s0", 4.0)
     run_fimo(fa, m, out, thresh=5e-324, text=True, meme_bin=meme.bindir)
     assert out.read_text() == FIMO_HEADER + _fimo_row("M1", "s0", 4.0)
@@ -695,7 +665,7 @@ def test_run_fimo_passes_zero_and_tiny_thresholds_verbatim(tmp_path, meme):
     assert meme.argvs == [
         [
             meme.exe("fimo"),
-            *("--oc", str(oc), "--thresh", "0", "--max-stored-scores", "0"),
+            *("--oc", str(oc), "--thresh", "5e-324", "--max-stored-scores", "1"),
             *(str(m), str(fa)),
         ],
         [meme.exe("fimo"), "--text", "--thresh", "5e-324", str(m), str(fa)],

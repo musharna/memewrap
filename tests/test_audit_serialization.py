@@ -706,23 +706,6 @@ def test_run_ame_stores_ame_stdout_and_read_ame_types_it(tmp_path, meme_bin, rep
     pd.testing.assert_frame_equal(pickle.loads(pickle.dumps(df)), df, check_exact=True)
 
 
-# pandas >= 3.1 parses floats correctly rounded; 2.x and 3.0, which
-# `pandas>=2.0` admits and which are all Python 3.10 can install, do not.
-_PANDAS_ROUNDS_FLOATS_CORRECTLY = tuple(
-    int(part) for part in pd.__version__.split(".")[:2]
-) >= (3, 1)
-
-
-@pytest.mark.xfail(
-    not _PANDAS_ROUNDS_FLOATS_CORRECTLY,
-    strict=True,
-    reason=(
-        "memewrap._table.csv_options (and build_feature_matrix's read_csv) "
-        "leave float parsing to pandas' default, which before pandas 3.1 is not "
-        "correctly rounded: read_ame returns AME's printed E-value 1.62e-94 as "
-        "1.6199999999999998e-94"
-    ),
-)
 def test_read_ame_returns_the_double_nearest_each_printed_value(tmp_path):
     tsv = tmp_path / "ame.tsv"
     tsv.write_text(AME_UNICODE)

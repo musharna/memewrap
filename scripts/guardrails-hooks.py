@@ -84,7 +84,10 @@ def check_files(paths):
     rc = 0
     for p in paths:
         try:
-            tree = ast.parse(Path(p).read_text(encoding="utf-8"), filename=p)
+            # Bytes, not text: the parser then decodes as the interpreter does
+            # (PEP 263 coding cookie, BOM, else UTF-8), and an undecodable file
+            # arrives as SyntaxError like any other unparseable one.
+            tree = ast.parse(Path(p).read_bytes(), filename=p)
         except SyntaxError as e:  # let ruff report syntax; do not mask it as a rule hit
             print(f"{p}: skipped (SyntaxError: {e.msg})", file=sys.stderr)
             continue

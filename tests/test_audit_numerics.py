@@ -569,12 +569,6 @@ def test_spearman_known_values_and_zero_variance(bench):
     assert math.isnan(bench.spearman([1, 1, 1], [1, 2, 3]))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="spearman divides by sqrt(Sxx)*sqrt(Syy), which rounds below Sxx "
-    "for some n: identical rankings of 17 items give rho = 1.0000000000000002",
-)
 def test_spearman_of_identical_rankings_never_exceeds_one(bench):
     """A correlation outside [-1, 1] is not a correlation. For n = 17 ranks the
     sum of squared deviations is 408 and sqrt(408)**2 rounds to

@@ -27,6 +27,118 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   including when AME is killed or the call is interrupted. Behaviour change: until now
   that file stayed in place, and this was documented as an open question. AME's other
   files in `outdir` are not touched.
+- **`verify_meme_db` reports a path too long to stat as absent instead of raising.**
+  It is documented "Does not raise", but on Python < 3.14 it checked the path with
+  `Path.is_file()`, which re-raises every `OSError` except "no such file", so a name
+  over the filesystem's limit leaked `OSError: [Errno 36] File name too long`. It now
+  uses `os.path.isfile`, as `Path.is_file` itself does from 3.14 on: the record says
+  `exists=False` and `require()` raises the usual `FileNotFoundError`.
+- **README "Use" discovery example now imports `run_fimo`.** Its last statement
+  calls `run_fimo(...)`, but the block's only import line did not bind it, so the
+  example copied as written raised `NameError` after the whole scan had run. The
+  q-value section now imports `run_fimo` itself.
+- **An empty `meme_bin` argument is unset, like an empty `MEME_BIN`.** `meme_bin=""`
+  was read as `Path("")`, which is the current directory, so `find_tool`,
+  `verify_tools`, `require_tools` and every `run_*` wrapper used a `streme` (or
+  `fimo`, ...) found in whatever directory the process ran in before trying
+  `MEME_BIN` or PATH. A caller passing `cfg.get("meme_bin", "")` ran a binary planted
+  in its data directory. `meme_bin=""` now falls back to `MEME_BIN`, then PATH. To
+  search the current directory, pass `meme_bin="."`.
+- **`find_tool` names a candidate it rejected instead of reporting the tool
+  "not found".** A `streme` in `meme_bin` that exists but cannot be run (a failed
+  download saved with mode 0644, or a directory of that name) was reported as
+  "not found (searched: DIR, PATH)", which sends the reader to a directory that
+  plainly holds the file. The message is now
+  `MEME-suite tool 'streme' rejected: DIR/streme exists but is not executable (...)`,
+  or `... is a directory, not an executable (...)`. It is still a
+  `MemeToolNotFound`. The message for a tool that is truly absent is unchanged.
+- **`read_sea` and `read_ame` read a table whose motif path or motif name is not
+  UTF-8.** SEA and AME copy the motif file's path (`DB`, `motif_DB`) and motif
+  names into their table byte for byte, and `run_sea`/`run_ame` write those bytes
+  out exactly; the readers then opened the file with the locale's codec, strictly,
+  so a successful run on a motif file under a latin-1 directory, or with a latin-1
+  byte in a motif alt-ID, raised `UnicodeDecodeError`, and under a latin-1 locale a
+  UTF-8 path came back garbled (`cafÃ©`). Tables are now read as UTF-8 with
+  surrogateescape whatever the locale: a UTF-8 path reads as itself, and an
+  undecodable byte survives as its stand-in, so the cell equals `str()` of the
+  `Path` the caller passed.
+- **`read_sea` and `read_ame` refuse a 0-byte table naming it.** They leaked
+  pandas' `EmptyDataError: No columns to parse from file`, the one refusal that did
+  not name the file; they now raise `ValueError("<path> is not a MEME results
+  table: it has no header line")`. `EmptyDataError` is a `ValueError`, so an
+  existing `except ValueError` still catches it.
+- **MEME tables return the double nearest each printed value on pandas < 3.1.**
+  pandas' default float parser before 3.1 is not correctly rounded: `read_ame`
+  returned AME's `1.62e-94` as `1.6199999999999998e-94`, and `read_tomtom` and
+  `build_feature_matrix` could be one ULP off the same way. Their shared options
+  now ask for `float_precision="round_trip"` on pandas < 3.1; 3.1, whose default is
+  correctly rounded and which deprecates that option, is left as is.
+- **`run_sea(text=False)` no longer leaves a header-only `sea.tsv` behind when SEA
+  fails.** Under `--oc` SEA writes `sea.tsv` itself; the bioconda 5.5.9 build writes
+  the header, then exits 1 on its broken HTML template. `run_sea` raised `SeaError`
+  but left that file, which `read_sea` reads as "no motif enriched". The table is now
+  removed however the run ends (non-zero exit, a kill, Ctrl-C), so a run that raises
+  leaves no `sea.tsv`.
+- **`run_sea` accepts a control FASTA whose relative path starts with `-`.** SEA
+  passes the control on to `fasta-get-markov`, which read `-c.fa` as an unknown
+  option, so SEA exited 1. Such a path is now sent as `./-c.fa`; every other path is
+  sent unchanged.
+- **`run_fimo` keeps the hits of a motif whose ID starts with `#`.** The default
+  (`--oc`) mode dropped every line of `fimo.tsv` starting with `#` as a comment, so
+  every hit row of a motif named `#1` vanished and `build_feature_matrix` read "no
+  hit". Only FIMO's provenance trailer (the blank line and `#` lines that end the
+  file) is now dropped.
+- **`run_fimo --oc` copies `fimo.tsv` byte for byte, and a copy that fails leaves
+  nothing at `out_tsv`.** The copy decoded strictly in the locale's codec, so a
+  Latin-1 sequence name -- or a non-UTF-8 directory quoted in FIMO's trailer --
+  raised `UnicodeDecodeError` on a successful scan, and a copy that stopped part-way
+  (that error, a full disk, Ctrl-C) left a truncated table that read as fewer hits.
+- **FIMO's stderr is decoded without failing.** A Latin-1 byte FIMO quoted on stderr
+  raised `UnicodeDecodeError` in place of a `--text` scan's result or FIMO's own
+  error. A zero exit without `fimo.tsv` now also carries FIMO's stderr, when there is
+  any.
+- **A `run_fimo` that raises before launching FIMO leaves nothing at `out_tsv`.** A
+  missing input or `fimo` binary raised before the earlier run's table was removed,
+  against the docstring.
+- **`run_fimo` refuses a `thresh` FIMO reads as 0 and a `max_stored_scores` below
+  1.** FIMO reads `--thresh` with C's `atof`, so a typo (`le-4`), `0`, a negative or
+  `nan` became "report nothing" and the scan returned an empty "no hits" table; it
+  ignores `--max-stored-scores` below 1, so there was no cap at all. Both now raise
+  `ValueError` before FIMO starts.
+- **`run_fimo` scans an input whose relative path starts with `-`.** It reached FIMO
+  as an option; it is now passed as `./-name`.
+- **Concurrent `--oc` scans to `hits.tsv` and `hits.txt` in one directory no longer
+  share a work directory** and read each other's hits. A `.tsv` output keeps its
+  `.<stem>_fimo_oc`; any other name now uses `.<name>.fimo_oc`.
+- **`run_fimo(text=True)` no longer writes through a symlink planted at
+  `.<name>.part`.** The partial-output file is removed and created anew (`O_EXCL`),
+  so FIMO's output cannot overwrite the link's target.
+- **`match_count`'s default outdir no longer collides for targets in one directory.**
+  It was named `tomtom_vs_<dir>` from the target's directory alone, for every target,
+  so `nulls/null_1.meme` and `nulls/null_2.meme` (or `db/jaspar.meme` and
+  `db/hocomoco.meme`) ran in one directory and each comparison deleted the last one's
+  `tomtom.tsv`; concurrent calls could read each other's table and return the wrong
+  count. The default is now `tomtom_vs_<dir>_<stem>`, and stays `tomtom_vs_<dir>` only
+  for STREME's generic `streme.txt`. Behaviour change: a non-`streme.txt` target's
+  default outdir has a new name (`db/planted.meme` gives `tomtom_vs_db_planted`, not
+  `tomtom_vs_db`). Two queries in one directory against one target, and `streme.txt`
+  targets whose directories share a name, still share a default outdir; pass `outdir`
+  for those.
+- **`run_streme` interrupted mid-run no longer leaves a 0-byte `streme.txt`.** STREME
+  truncates `streme.txt` before it reads a sequence, and the file was removed only
+  after a non-zero exit. Ctrl-C (`KeyboardInterrupt`) or any other exception out of
+  `subprocess.run` left it behind, where it reads as "no motifs found". It is now
+  removed however a launched run fails; the exception reaches the caller unchanged.
+- **`run_streme`'s "exited 0 but wrote no streme.txt" error carries the command and
+  STREME's stderr**, as its non-zero-exit error already did. They were dropped, and
+  stderr is the only place STREME says why it wrote nothing.
+- **`run_streme` refuses `extra` given as one string** (`TypeError`, as `run_sea`
+  does) instead of sending each character as its own argument. An empty string still
+  adds nothing.
+- **`run_streme` takes a primary or control FASTA whose relative name starts with
+  `-`.** STREME hands the control to `fasta-get-markov`, which read `-c.fa` as an
+  option, so the run failed. Such paths are now sent as `./-c.fa`; the returned path
+  is unchanged.
 - **`run_fimo` no longer returns an earlier run's hits when FIMO writes no table.**
   The default (`--oc`) mode copies `fimo.tsv` out of a work directory beside
   `out_tsv` (`.<stem>_fimo_oc`) that is kept between runs, and its "FIMO exited 0 but
