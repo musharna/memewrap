@@ -367,11 +367,6 @@ def test_an_empty_MEME_BIN_means_unset_and_PATH_alone_is_searched(env, monkeypat
     assert find_tool("streme") == on_path
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=DID_NOT_RAISE,
-    reason="meme_bin='' searches the current directory, where MEME_BIN='' means unset",
-)
 def test_an_empty_meme_bin_argument_means_unset_like_an_empty_MEME_BIN(
     env, monkeypatch
 ):

@@ -647,11 +647,15 @@ def test_find_tool_wants_an_executable_file_not_a_path_that_exists(
     (d / "tomtom").write_text("#!/bin/sh\n")
     (d / "tomtom").chmod(0o755)
 
-    for name in ("streme", "fimo"):
+    for name, why in (
+        ("streme", "is a directory, not an executable"),
+        ("fimo", "exists but is not executable"),
+    ):
         with pytest.raises(MemeToolNotFound) as e:
             find_tool(name, d)
         assert str(e.value) == (
-            f"MEME-suite tool {name!r} not found (searched: {d}, PATH). "
+            f"MEME-suite tool {name!r} rejected: {d / name} {why} "
+            f"(searched: {d}, PATH). "
             f"Point at the install with the MEME_BIN environment variable or the "
             f"meme_bin= argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
         )

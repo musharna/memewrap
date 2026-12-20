@@ -365,8 +365,9 @@ def fake_streme(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "how",
     [
+        # No meme_bin="" case: an empty meme_bin is unset like an empty MEME_BIN
+        # (tests/test_audit_config.py), so it no longer names the cwd at all.
         pytest.param({"meme_bin": "."}, id="meme_bin-dot"),
-        pytest.param({"meme_bin": ""}, id="meme_bin-empty"),
         pytest.param({"env": "."}, id="MEME_BIN-dot"),
     ],
 )
