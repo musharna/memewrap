@@ -70,6 +70,8 @@ X = build_feature_matrix(tsv, gene_ids, motif_ids)
 # Need q-values? Scan in one process. FIMO computes q-values from the whole
 # run's test count, so the chunked scan above CANNOT have them -- its q-value
 # column is empty, and run_fimo_parallel warns about that on every call.
+from memewrap import run_fimo
+
 tsv = run_fimo("promoters.fa", "jaspar_plants.meme", "out/fimo.tsv", thresh="1e-4")
 ```
 

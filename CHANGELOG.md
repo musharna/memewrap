@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **README "Use" discovery example now imports `run_fimo`.** Its last statement
+  calls `run_fimo(...)`, but the block's only import line did not bind it, so the
+  example copied as written raised `NameError` after the whole scan had run. The
+  q-value section now imports `run_fimo` itself.
 - **An empty `meme_bin` argument is unset, like an empty `MEME_BIN`.** `meme_bin=""`
   was read as `Path("")`, which is the current directory, so `find_tool`,
   `verify_tools`, `require_tools` and every `run_*` wrapper used a `streme` (or

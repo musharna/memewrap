@@ -353,12 +353,6 @@ def _block1_inputs(tmp_path, monkeypatch, meme) -> Path:
     return work
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NameError,
-    reason="README 'Use' block 1 calls run_fimo(...) but its import line does "
-    "not import run_fimo: copied as written it raises NameError on its last line",
-)
 def test_readme_discovery_example_runs_as_written_without_edits(
     tmp_path, monkeypatch, meme
 ):
@@ -384,7 +378,7 @@ def test_readme_discovery_scan_and_qvalue_example_runs(tmp_path, monkeypatch, me
     """README "Use", block 1: run_streme -> match_count -> run_fimo_parallel ->
     build_feature_matrix -> run_fimo, under `export MEME_BIN=...` (README
     "Install"). Pins every argv the example sends and every value it binds.
-    `run_fimo` is supplied, as the block forgets to import it (xfail above)."""
+    `run_fimo` is also pre-bound here; the block imports it itself (test above)."""
     block = _readme_python_blocks()[0]
     work = _block1_inputs(tmp_path, monkeypatch, meme)
 
