@@ -78,7 +78,14 @@ def verify_meme_db(path: str | os.PathLike) -> MotifDb:
     # removed, or replaced by a directory, before the read, so the read's own
     # "no file here" is the answer too. Nothing wider is caught -- an unreadable
     # file is not a missing one.
-    if not path.is_file():
+    #
+    # os.path.isfile rather than Path.is_file: before Python 3.14 the latter
+    # re-raises every OSError but "no such file" (ENAMETOOLONG for a long name),
+    # which broke the "Does not raise" contract above; from 3.14 on Path.is_file
+    # is os.path.isfile. A path that cannot even be stat'ed has no database to
+    # inspect, as tools._is_executable also answers. A file that stats but
+    # cannot be read still raises from read_text below.
+    if not os.path.isfile(path):
         return missing
     try:
         text = path.read_text(errors="replace")

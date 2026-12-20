@@ -93,13 +93,16 @@ def run_streme(
         nmotifs: stop after this many motifs. Mutually exclusive with `thresh`.
         thresh: p-value significance threshold. Mutually exclusive with `nmotifs`.
         order: background Markov order. STREME's default is 2 for DNA.
-        extra: additional raw flags appended verbatim.
+        extra: additional raw flags appended verbatim, as a list of separate
+            arguments.
 
     Raises:
         ValueError: both `nmotifs` and `thresh` given, `nmotifs` is not a
             positive whole number, or a width bound is invalid.
+        TypeError: `extra` is a single string rather than a list of them.
         StremeError: STREME exited non-zero, or exited 0 without writing
-            `<outdir>/streme.txt`.
+            `<outdir>/streme.txt`. Either message carries the command and
+            STREME's stderr.
 
     Once STREME is launched, a run that raises leaves no `streme.txt` in
     `outdir`, not even an earlier run's: it is removed before STREME starts.
@@ -130,6 +133,13 @@ def run_streme(
         raise ValueError(f"minw must be >= 3 (STREME's floor), got {minw}")
     if maxw < minw:
         raise ValueError(f"maxw ({maxw}) is below minw ({minw})")
+    if isinstance(extra, (str, bytes)) and extra:
+        # list() of one string is its characters, each sent as its own argv
+        # entry. An empty one adds nothing, as it always has.
+        raise TypeError(
+            f"extra must be a list of arguments, got a {type(extra).__name__}: "
+            f"{extra!r}; pass [{extra!r}], or split it into separate items"
+        )
 
     primary, control = Path(primary), Path(control)
     for label, p in (("primary", primary), ("control", control)):
@@ -145,11 +155,11 @@ def run_streme(
     cmd = [
         str(streme),
         "--p",
-        str(primary),
+        _arg(primary),
         "--n",
-        str(control),
+        _arg(control),
         "--oc",
-        str(outdir),
+        _arg(outdir),
         "--minw",
         str(minw),
         "--maxw",
@@ -174,39 +184,49 @@ def run_streme(
     out = outdir / "streme.txt"
     out.unlink(missing_ok=True)
 
-    # STREME copies an offending input byte into its message verbatim ("unknown
-    # letter '\xc2'" for a "µ" in a sequence), so its output need not be UTF-8.
-    # A strict decode raised UnicodeDecodeError from inside subprocess.run: the
-    # complaint was lost and the cleanup below never ran. backslashreplace
-    # keeps the byte visible as itself.
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="backslashreplace",
-        check=False,
-    )
-    if proc.returncode != 0:
-        # For a bad sequence STREME has already truncated streme.txt to 0 bytes,
-        # which reads as "no motifs found".
-        out.unlink(missing_ok=True)
+    try:
+        # STREME copies an offending input byte into its message verbatim
+        # ("unknown letter '\xc2'" for a "µ" in a sequence), so its output need
+        # not be UTF-8. A strict decode raised UnicodeDecodeError from inside
+        # subprocess.run: the complaint was lost and the cleanup never ran.
+        # backslashreplace keeps the byte visible as itself.
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="backslashreplace",
+            check=False,
+        )
         # The source used check=True. CalledProcessError's message is just the
         # command and the exit code -- STREME's actual complaint ("sequences too
         # short", "alphabet mismatch") sits in .stderr and never gets printed,
-        # so the failure reads as unexplained.
-        raise StremeError(
-            f"streme exited {proc.returncode}\n"
-            f"  command: {' '.join(cmd)}\n"
-            f"  stderr: {proc.stderr.strip()[-2000:]}"
-        )
-
-    if not out.is_file():
-        # Exit 0 with no output file. Postcondition, not paranoia: the caller's
-        # next step parses this path, and a missing file there surfaces as a
-        # confusing parse error rather than "STREME produced nothing".
-        raise StremeError(
-            f"streme exited 0 but wrote no {out.name} in {outdir} "
-            f"(contents: {sorted(p.name for p in outdir.iterdir())})"
-        )
+        # so the failure reads as unexplained. Both failure reports carry it.
+        report = f"  command: {' '.join(cmd)}\n  stderr: {proc.stderr.strip()[-2000:]}"
+        if proc.returncode != 0:
+            raise StremeError(f"streme exited {proc.returncode}\n{report}")
+        if not out.is_file():
+            # Exit 0 with no output file. Postcondition, not paranoia: the
+            # caller's next step parses this path, and a missing file there
+            # surfaces as a confusing parse error rather than "STREME produced
+            # nothing". STREME's stderr is the only account of why.
+            raise StremeError(
+                f"streme exited 0 but wrote no {out.name} in {outdir} "
+                f"(contents: {sorted(p.name for p in outdir.iterdir())})\n{report}"
+            )
+    except BaseException:
+        # STREME opens and truncates streme.txt before it reads a sequence, so a
+        # run that ends any way but success -- a non-zero exit, or Ctrl-C and
+        # any other exception out of subprocess.run -- can leave a 0-byte
+        # streme.txt, which reads as "no motifs found".
+        out.unlink(missing_ok=True)
+        raise
     return out
+
+
+def _arg(path: Path) -> str:
+    """`path` as one argv entry STREME reads as a file name. STREME hands its
+    inputs on to `fasta-get-markov`, which parses a relative path starting with
+    "-" as an option; `./` keeps it a file name."""
+    s = str(path)
+    return f"./{s}" if s.startswith("-") else s

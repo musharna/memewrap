@@ -498,6 +498,7 @@ def test_run_streme_never_returns_an_earlier_runs_streme_txt(
         run_streme(p, c, out, meme_bin=bindir, extra=["--text"])
     assert str(e.value) == (
         f"streme exited 0 but wrote no streme.txt in {out} (contents: ['streme.html'])"
+        f"\n  command: {' '.join(fake_run.argvs[-1])}\n  stderr: "
     )
 
     run_streme(p, c, out, meme_bin=bindir)
@@ -646,11 +647,15 @@ def test_find_tool_wants_an_executable_file_not_a_path_that_exists(
     (d / "tomtom").write_text("#!/bin/sh\n")
     (d / "tomtom").chmod(0o755)
 
-    for name in ("streme", "fimo"):
+    for name, why in (
+        ("streme", "is a directory, not an executable"),
+        ("fimo", "exists but is not executable"),
+    ):
         with pytest.raises(MemeToolNotFound) as e:
             find_tool(name, d)
         assert str(e.value) == (
-            f"MEME-suite tool {name!r} not found (searched: {d}, PATH). "
+            f"MEME-suite tool {name!r} rejected: {d / name} {why} "
+            f"(searched: {d}, PATH). "
             f"Point at the install with the MEME_BIN environment variable or the "
             f"meme_bin= argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
         )
@@ -867,13 +872,6 @@ def test_run_ame_that_raises_leaves_no_ame_tsv(tmp_path, bindir, fake_run):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="match_count's default outdir is keyed on the target's parent dir "
-    "name only (tomtom.py:191), so two targets in one directory share "
-    "tomtom_vs_<dir> and the second comparison overwrites the first's table",
-)
 def test_match_count_default_outdir_is_distinct_per_target(tmp_path, bindir, fake_run):
     _, _, q = _inputs(tmp_path)
     dbs = tmp_path / "dbs"

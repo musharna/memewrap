@@ -55,12 +55,19 @@ class MemeToolNotFound(RuntimeError):
 
 
 def meme_bin_dir(meme_bin: str | os.PathLike | None = None) -> Path | None:
-    """The directory to search first, or None to fall back to PATH."""
+    """The directory to search first, or None to fall back to PATH.
+
+    An empty `meme_bin` is unset, exactly like an empty `MEME_BIN`: it defers to
+    the variable, then PATH. Read as a path, "" is Path("."), so a caller passing
+    `cfg.get("meme_bin", "")` ran whatever `streme` sat in the working directory.
+    """
     if meme_bin is not None:
         # fsdecode, not str(): str() of an os.PathLike other than pathlib's is
         # its repr, a directory that never exists, so the lookup fell through to
         # PATH and returned a different binary than the one asked for.
-        return Path(os.path.expanduser(os.fsdecode(meme_bin)))
+        given = os.fsdecode(meme_bin)
+        if given:
+            return Path(os.path.expanduser(given))
     env = os.environ.get("MEME_BIN")
     if env:
         return Path(os.path.expanduser(env))
@@ -90,8 +97,13 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
     directory is when it runs. A relative meme_bin, MEME_BIN or PATH entry
     otherwise came back relative, and `meme_bin="."` as a bare `streme`, which
     exec resolves through PATH: the binary verified was not the one that ran.
+
+    A candidate that exists in meme_bin but cannot be run is named, with why it
+    was rejected: "not found" there sends the reader to list a directory that
+    plainly holds the file, when the fix is a chmod or a re-download.
     """
     searched: list[str] = []
+    what = "not found"
 
     d = meme_bin_dir(meme_bin)
     if d is not None:
@@ -99,6 +111,12 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
         if _is_executable(candidate):
             return candidate.absolute()
         searched.append(str(d))
+        # isdir/exists, like _is_executable's isfile, answer False rather than
+        # raise for a path that cannot be stat'ed; such a path is just absent.
+        if os.path.isdir(candidate):
+            what = f"rejected: {candidate.absolute()} is a directory, not an executable"
+        elif os.path.exists(candidate):
+            what = f"rejected: {candidate.absolute()} exists but is not executable"
 
     on_path = shutil.which(name)
     if on_path:
@@ -106,7 +124,7 @@ def find_tool(name: str, meme_bin: str | os.PathLike | None = None) -> Path:
     searched.append("PATH")
 
     raise MemeToolNotFound(
-        f"MEME-suite tool {name!r} not found (searched: {', '.join(searched)}). "
+        f"MEME-suite tool {name!r} {what} (searched: {', '.join(searched)}). "
         f"Point at the install with the MEME_BIN environment variable or the "
         f"meme_bin= argument, e.g. MEME_BIN=~/miniconda3/envs/meme-suite/bin"
     )

@@ -264,7 +264,7 @@ def test_verify_and_require_tools_agree_on_what_is_missing(present, wanted):
 def test_meme_bin_dir_prefers_the_argument_then_the_environment(arg, env):
     with mock.patch.dict(os.environ, {"MEME_BIN": env}):
         d = meme_bin_dir(arg)
-    if arg is not None:
+    if arg:  # "" is unset, like an empty MEME_BIN
         assert d == Path(os.path.expanduser(arg))
     elif env:
         assert d == Path(os.path.expanduser(env))
