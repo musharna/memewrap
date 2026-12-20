@@ -341,12 +341,6 @@ def test_streme_failure_quoting_a_non_utf8_path_is_a_StremeError(tmp_path, fake_
     assert sorted(x.name for x in out.iterdir()) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="run_tomtom decodes TOMTOM's stderr as strict UTF-8, so a diagnostic "
-    "quoting a non-UTF-8 query path raises UnicodeDecodeError, not TomtomError",
-)
 def test_tomtom_failure_quoting_a_non_utf8_path_is_a_TomtomError(tmp_path, fake_meme):
     fake_meme.returncode = 1
     target = tmp_path / "planted.meme"
@@ -583,13 +577,6 @@ def test_fimo_text_mode_under_a_non_utf8_directory_is_byte_exact(tmp_path, fake_
         assert sorted(x.name for x in d.iterdir()) == ["db.meme", "hits.tsv", "in.fa"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=UnicodeDecodeError,
-    reason="match_count reads tomtom.tsv through read_tomtom, which decodes it "
-    "strictly (open() in _table.read_meme_table); TOMTOM's provenance trailer quotes -oc and the motif paths, so a "
-    "SUCCESSFUL comparison under a non-UTF-8 directory raises UnicodeDecodeError",
-)
 def test_match_count_under_a_non_utf8_directory_counts(tmp_path, fake_meme):
     def writes(argv: list[str]) -> dict[Path, bytes]:
         oc = Path(argv[argv.index("-oc") + 1])
@@ -804,26 +791,11 @@ def _expected(case: str, header: str, rows: str) -> str:
     return rows
 
 
-_LOCALE_CODEC = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="fimo.py's and _table.py's open() calls take the locale codec while "
-    "build_feature_matrix reads UTF-8: under a non-UTF-8 locale a UTF-8 "
-    "sequence or motif name raises UnicodeDecodeError here, though "
-    "build_feature_matrix reads the same table in the same process",
-)
-
-
-# run_fimo, split_fasta and merge_fimo_tsvs read and write UTF-8, not the
-# locale codec; read_tomtom still takes the locale codec.
+# Every case reads and writes UTF-8, not the locale codec. This was a strict
+# xfail (fimo.py's and _table.py's open() calls took the locale codec) until
+# the fix waves fixed run_fimo, read_tomtom, split_fasta and merge_fimo_tsvs.
 @pytest.mark.parametrize(
-    "case",
-    [
-        "run_fimo",
-        "split_fasta",
-        "merge_fimo_tsvs",
-        pytest.param("read_tomtom", marks=_LOCALE_CODEC),
-    ],
+    "case", ["run_fimo", "split_fasta", "merge_fimo_tsvs", "read_tomtom"]
 )
 def test_text_io_under_a_non_utf8_locale_round_trips_utf8(tmp_path, case):
     # Positive control: an ASCII sequence name passes through exactly, in the

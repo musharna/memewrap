@@ -473,7 +473,10 @@ def test_run_tomtom_rerun_into_one_outdir_never_returns_the_earlier_table(
     tsv.write_text(table)  # an earlier table present again
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, q, out, meme_bin=bindir)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {cmd}\n  stderr: "
+    )
     assert sorted(os.listdir(out)) == ["tomtom.html"]
 
 

@@ -402,10 +402,10 @@ def test_an_oc_run_is_judged_by_its_exit_status_and_ames_own_file(
     tmp_path, fake_ame, motif_db, table, returncode
 ):
     """Under --oc AME writes ame.tsv itself, before it fails. A non-zero exit
-    raises whatever it wrote, and the earlier run's table is gone; the file
-    left is AME's own, as the 0.3.0 CHANGELOG documents (whether the wrapper
-    should delete it is an open question for the owner). A zero exit with a
-    header-only file is a RESULT, nothing enriched, and comes back."""
+    raises whatever it wrote, and leaves no ame.tsv: neither the earlier run's
+    table nor the file AME wrote before failing (the 0.3.0 CHANGELOG records
+    AME writing it; the wrapper removes it). A zero exit with a header-only
+    file is a RESULT, nothing enriched, and comes back."""
     p, c = _fastas(tmp_path)
     out = tmp_path / "ame"
     tsv = out / "ame.tsv"
@@ -421,7 +421,82 @@ def test_an_oc_run_is_judged_by_its_exit_status_and_ames_own_file(
         return
     with pytest.raises(AmeError):
         run_ame(p, motif_db, out, **run)
-    assert tsv.read_text() == table, "the earlier run's table outlived a failed run"
+    left = tsv.read_text() if tsv.exists() else None
+    assert left is None, f"a failed run left ame.tsv: {left!r}"
+
+
+def test_arguments_ame_cannot_use_are_refused_before_it_starts(
+    tmp_path, fake_ame, motif_db
+):
+    """A str `extra` would reach AME one character per argument (AME 5.5.9
+    exits 1 with its usage); a report threshold <= 0 or NaN makes AME report
+    nothing, exit 0. Both are refused before launch, saying what was given."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "ame"
+    run = {"control": c, "meme_bin": fake_ame.exe.parent}
+    # Positive control: the list form and a positive threshold reach AME.
+    run_ame(p, motif_db, out, extra=["--seed", "7"], evalue_report_threshold=0.5, **run)
+    assert fake_ame.argvs == [
+        _argv(fake_ame, "--text", "--control", c, "--evalue-report-threshold", "0.5",
+              "--seed", "7", p, motif_db)
+    ]  # fmt: skip
+
+    for extra in ("--seed 7", b"--seed 7"):
+        with pytest.raises(TypeError) as e:
+            run_ame(p, motif_db, out, extra=extra, **run)
+        kind = type(extra).__name__
+        assert str(e.value) == (
+            f"extra must be a list of arguments, got a {kind}: {extra!r}; "
+            f"pass [{extra!r}], or split it into separate items"
+        )
+    for bad in (0, -1.0, float("nan")):
+        with pytest.raises(ValueError) as e:
+            run_ame(p, motif_db, out, evalue_report_threshold=bad, **run)
+        assert str(e.value) == f"evalue_report_threshold must be positive, got {bad}"
+    assert len(fake_ame.argvs) == 1, f"launched with {fake_ame.argvs[1:]}"
+
+
+# What AME 5.5.9 prints when no motif passes --evalue-report-threshold: no
+# header, a blank line and its provenance trailer, exit 0.
+NONE_PASSED = "\n" + "".join(REAL_AME_TSV.splitlines(keepends=True)[-3:])
+
+
+@pytest.mark.parametrize("text", [True, False], ids=["text", "oc"])
+def test_no_motif_passing_is_an_empty_result_in_either_mode(
+    tmp_path, fake_ame, motif_db, text
+):
+    """Under --text AME prints NONE_PASSED; under --oc it writes it as ame.tsv.
+    Either way the call returns a table read_ame reads as empty, with the
+    columns every method emits and AME's trailer kept. Output that is only
+    LIKE it -- no trailer, or a line that is not a comment -- still raises."""
+    p, c = _fastas(tmp_path)
+    out = tmp_path / "ame"
+    tsv = out / "ame.tsv"
+    run = {"control": c, "text": text, "meme_bin": fake_ame.exe.parent}
+    assert list(read_ame(run_ame(p, motif_db, out, **run))["motif_ID"]) == [
+        "PLANTED1",
+        "DECOY1",
+    ]  # positive control: motifs passed
+
+    # Each mode's output in its own channel only: --text reads stdout, --oc
+    # the file AME wrote, and neither may be judged by the other's.
+    fake_ame.stdout, fake_ame.oc_table = (
+        (NONE_PASSED, None) if text else ("", NONE_PASSED)
+    )
+    assert run_ame(p, motif_db, out, **run) == tsv
+    df = read_ame(tsv)
+    assert len(df) == 0
+    assert list(df.columns) == list(AME_DTYPES)
+    assert tsv.read_text().endswith(NONE_PASSED)
+
+    for not_a_result in ("", "\n", "5.5.9\n", NONE_PASSED + "5.5.9\n"):
+        other = NONE_PASSED  # a none-passed in the channel this mode ignores
+        fake_ame.stdout, fake_ame.oc_table = (
+            (not_a_result, other) if text else (other, not_a_result)
+        )
+        with pytest.raises(AmeError, match=r"^ame exited 0 but produced no results"):
+            run_ame(p, motif_db, out, **run)
+        assert not tsv.exists(), (not_a_result, tsv.read_text())
 
 
 def test_a_path_that_starts_with_a_dash_is_not_read_as_an_option(
@@ -615,6 +690,11 @@ def test_the_report_threshold_reaches_ame(
 
     assert ids("default") == ["DECOY1", "PLANTED1"]  # decoy E = 2, default <= 10
     assert ids("strict", evalue_report_threshold=1.0) == ["PLANTED1"]
+    # Planted E = 1.62e-94: none passes. AME prints no header then, and the
+    # call is an empty result with the shared columns, not an AmeError.
+    assert ids("none", evalue_report_threshold=1e-300) == []
+    none = read_ame(tmp_path / "none" / "ame.tsv")
+    assert set(AME_DTYPES) <= set(none.columns)
 
 
 @requires_enrichment
@@ -666,8 +746,8 @@ def test_oc_mode_agrees_with_text_mode_or_fails_out_loud(
 ):
     """As for SEA. On an intact install `text=False` gives the text-mode table
     plus the side outputs. The bioconda 5.5.9 build exits 1 under --oc (its
-    HTML template) after leaving a 0-byte ame.tsv; there, what must hold is
-    that the caller gets AmeError with AME's message."""
+    HTML template) after writing a 0-byte ame.tsv; there, what must hold is
+    that the caller gets AmeError with AME's message, and no ame.tsv."""
     text = read_ame(
         run_ame(primary_fasta, enrichment_db, tmp_path / "t", control=control_fasta)
     )
@@ -683,6 +763,7 @@ def test_oc_mode_agrees_with_text_mode_or_fails_out_loud(
         assert "Template does not contain data section" in str(e), (
             f"ame --oc failed for another reason: {e}"
         )
+        assert not (tmp_path / "oc" / "ame.tsv").exists(), "failed --oc left ame.tsv"
         # Said out loud so the run's summary shows WHICH branch was exercised.
         warnings.warn(
             "this MEME install's ame --oc is broken (HTML template); the "
@@ -973,8 +1054,8 @@ def test_a_run_returns_this_runs_table_or_raises_and_keeps_no_earlier_one(
 
     - it returns <outdir>/ame.tsv, AME exited 0, and the file holds exactly the
       table AME produced in this run;
-    - it raises AmeError, and <outdir>/ame.tsv is absent, or under --oc is
-      the file AME itself wrote in this run, byte for byte.
+    - it raises AmeError, and <outdir>/ame.tsv is absent, in both modes: not
+      an earlier run's, and not the file AME itself wrote under --oc.
 
     Never an earlier run's table, never a non-table at the returned path. And
     the wrapper itself writes ame.tsv only with a table after a zero exit:
@@ -1016,10 +1097,7 @@ def test_a_run_returns_this_runs_table_or_raises_and_keeps_no_earlier_one(
             got = run_ame(p, motif_db, out, control=c, text=text, meme_bin=exe.parent)
         except AmeError as e:
             outcomes["raised"] += 1
-            if text or oc is None:
-                assert not tsv.exists(), case
-            else:  # AME's own file from THIS run; see the --oc test above
-                assert tsv.read_bytes() == oc, case
+            assert not tsv.exists(), case
             first = f"ame exited {rc}" if rc else "ame exited 0 but produced no"
             assert str(e).startswith(first), case
             continue

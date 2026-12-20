@@ -386,24 +386,11 @@ def test_a_failure_says_exit_command_and_stderr_and_no_secret_or_sequence(
     assert caplog.records == []
 
 
-_NO_STDERR = (
-    "the exit-0-but-no-output error drops the tool's stderr{and_cmd}, so the "
-    "only account of why the tool wrote nothing is discarded"
-)
-
-
 @pytest.mark.parametrize(
     "name",
     [
         "streme",
-        pytest.param(
-            "tomtom",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="tomtom.py:116 " + _NO_STDERR.format(and_cmd=" and command"),
-            ),
-        ),
+        "tomtom",
         "fimo_oc",
         "sea",
         "ame",

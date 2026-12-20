@@ -536,7 +536,13 @@ class FakeTomtom:
 
     def run(self, cmd, **kwargs):
         argv = list(cmd)
-        assert kwargs == {"capture_output": True, "text": True, "check": False}
+        assert kwargs == {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "backslashreplace",
+            "check": False,
+        }
         oc = Path(argv[argv.index("-oc") + 1])
         self.ocs.append(oc)
         oc.mkdir(parents=True, exist_ok=True)

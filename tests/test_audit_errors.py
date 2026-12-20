@@ -406,28 +406,7 @@ def test_a_missing_streme_leaves_outdir_as_it_was(tmp_path, meme):
     assert not out.exists(), f"a call refused before launch created {out}"
 
 
-STALE_ON_LOOKUP = {
-    "tomtom": (
-        "run_tomtom looks tomtom up (tomtom.py:89) before removing an earlier "
-        "tomtom.tsv (:106), so a missing binary raises and leaves the earlier "
-        "run's table, against 'A run that raises leaves no tomtom.tsv'"
-    ),
-}
-
-
-@pytest.mark.parametrize(
-    "tool",
-    [
-        *(
-            pytest.param(
-                t,
-                marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=why),
-            )
-            for t, why in STALE_ON_LOOKUP.items()
-        ),
-        "fimo",
-    ],
-)
+@pytest.mark.parametrize("tool", ["tomtom", "fimo"])
 def test_a_missing_binary_does_not_leave_an_earlier_table_in_place(
     tmp_path, meme, tool
 ):
@@ -512,7 +491,7 @@ EXTRA_REFUSAL = {
         pytest.param(
             t,
             marks=()
-            if t in EXTRA_REFUSAL
+            if t in EXTRA_REFUSAL or t == "ame"
             else pytest.mark.xfail(
                 strict=True, raises=pytest.fail.Exception, reason=EXTRA_BUG
             ),
@@ -792,7 +771,10 @@ def test_tomtom_failures_raise_and_match_count_does_not_turn_them_into_zero(
     ):
         with pytest.raises(TomtomError) as e:
             f()
-        assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+        assert str(e.value) == (
+            f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+            f"  command: {' '.join(meme.argvs[-1])}\n  stderr: "
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1198,14 +1180,6 @@ def test_an_ame_exit_zero_without_a_table_leaves_no_ame_tsv(tmp_path, meme):
     assert not left.exists(), f"a run that raised left ame.tsv = {left.read_text()!r}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "run_ame(text=False): when AME exits non-zero it raises but leaves the "
-        "0-byte ame.tsv AME wrote in outdir"
-    ),
-)
 def test_a_failed_oc_run_of_ame_leaves_no_table(tmp_path, meme):
     """ame.py:149-154. Observed on bioconda MEME 5.5.9: `ame --oc` exits 1 with
     the broken-template FATAL and leaves a 0-byte ame.tsv (plus ame.html)."""

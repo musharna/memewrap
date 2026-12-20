@@ -393,7 +393,10 @@ def test_run_tomtom_argv_table_and_both_failure_messages(tmp_path, fake, bindir)
     fake.returncode, fake.stderr = 0, ""
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, t1, out, meme_bin=bindir)
-    assert str(e.value) == f"tomtom exited 0 but wrote no tomtom.tsv in {out}"
+    assert str(e.value) == (
+        f"tomtom exited 0 but wrote no tomtom.tsv in {out}\n"
+        f"  command: {' '.join(fake.argvs[-1])}\n  stderr: "
+    )
     assert fake.argvs[-1] == [
         str(bindir / "tomtom"),
         *("-oc", str(out), "-thresh", "0.5", "-dist", "ed", "-min-overlap", "4"),
@@ -766,17 +769,8 @@ def test_ame_stdout_that_is_not_a_table_is_not_left_as_ame_tsv(tmp_path, fake, b
 @pytest.mark.parametrize(
     "tool",
     [
-        pytest.param("sea"),
-        pytest.param(
-            "ame",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="ame.py:158 run_ame(text=False) raises AmeError on a "
-                "non-zero exit but leaves the header-only ame.tsv AME wrote, "
-                "which reads as 'nothing enriched'",
-            ),
-        ),
+        "sea",
+        "ame",
     ],
 )
 def test_an_oc_run_that_fails_rendering_leaves_no_table(tmp_path, fake, bindir, tool):
