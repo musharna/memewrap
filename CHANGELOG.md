@@ -25,6 +25,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 - **A failed `run_fimo_parallel` chunk names its command.** Each failure in the
   `FimoError` message is followed by `command: ...`, which gives the chunk's input
   file and can be re-run, as `run_fimo` already reports.
+- **A `run_fimo_parallel` interrupted while merging leaves no `fimo.tsv`.** The merge
+  writes `fimo.tsv` in place, and an interrupt or a full disk part-way left a table
+  with only its header, or with hits missing, although the call raised and is
+  documented to leave none. The unfinished file is now removed. `merge_fimo_tsvs`
+  does the same.
 - **`merge_fimo_tsvs` streams.** It held every part's lines in memory at once; the
   merge now copies one line at a time (each part is held open until it ends).
 - **`build_feature_matrix("g1", ...)` is the matrix for gene `g1`.** A bare string

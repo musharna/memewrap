@@ -1010,15 +1010,8 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
 
 # --- Bug 8: a str passed as `extra` is split into single characters -------
 #
-# run_sea: fixed on main by d78ef47 (refuses extra given as one string); its
-# case runs as a regression test. run_streme and run_ame are open.
-
-_STR_EXTRA = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="extra: `cmd += list(extra)` splits a str into one argv element per "
-    "character; the flags never reach the binary as flags",
-)
+# Fixed in run_sea (d78ef47), run_streme and run_ame: each refuses `extra`
+# given as one string. All three cases run as regression tests.
 
 
 @pytest.mark.parametrize(
