@@ -406,6 +406,8 @@ def merge_fimo_tsvs(parts: list[Path], merged: str | os.PathLike) -> Path:
     Rows are streamed, one line at a time: `fimo --text` has no hit cap, so the
     merged table is unbounded. Every part is held open until the merge ends.
     Bytes that are not UTF-8 (a Latin-1 sequence name) are copied unchanged.
+
+    A merge that raises once it has started writing leaves nothing at `merged`.
     """
     return _merge(parts, merged, None)
 
@@ -442,10 +444,20 @@ def _merge(
         else:
             keyed = (_keyed(keys[k], b) for k, b in bodies)
             rows = (line for _, line in heapq.merge(*keyed, key=itemgetter(0)))
-        with open(merged, "w", encoding="utf-8", errors="surrogateescape") as out:
-            if header is not None:
-                out.write(header)
-            out.writelines(rows)
+        # Opened outside the `try`: an open that fails has not touched a table
+        # already at `merged`, so there is nothing of this merge's to remove.
+        out = open(merged, "w", encoding="utf-8", errors="surrogateescape")  # noqa: SIM115
+        try:
+            with out:  # closed inside the `try`: the last rows are flushed here
+                if header is not None:
+                    out.write(header)
+                out.writelines(rows)
+        except BaseException:
+            # A merge that stopped part-way (a full disk, Ctrl-C) left a
+            # well-formed table with hits missing, or only the header, which
+            # reads as "no hits".
+            merged.unlink(missing_ok=True)
+            raise
     return merged
 
 

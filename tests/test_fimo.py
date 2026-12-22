@@ -10,6 +10,7 @@ wrong output, one because the deliberately-broken control started passing.
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 import sys
@@ -126,6 +127,47 @@ def test_a_chunk_without_a_header_is_still_included(tmp_path):
     b.write_text(_row("M1", "seq1", 11.0))
     out = merge_fimo_tsvs([a, b], tmp_path / "m.tsv")
     assert len(out.read_text().splitlines()) == 3
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+def test_a_merge_onto_a_full_disk_leaves_no_merged_table(tmp_path):
+    """The kernel's own ENOSPC, which a table smaller than the write buffer
+    meets only when the file is closed: cleanup must cover the close too."""
+    part = tmp_path / "a.txt"
+    part.write_text(HEADER + _row("M1", "seq0", 10.0))
+    merged = tmp_path / "m.tsv"
+    # Positive control: the same merge onto a disk with room.
+    assert merge_fimo_tsvs([part], merged).read_text() == part.read_text()
+
+    merged.unlink()
+    merged.symlink_to("/dev/full")
+    with pytest.raises(OSError) as e:
+        merge_fimo_tsvs([part], merged)
+    assert e.value.errno == errno.ENOSPC
+    assert not os.path.lexists(merged)
+
+
+def test_a_merge_that_cannot_open_its_output_keeps_the_table_there(
+    tmp_path, monkeypatch
+):
+    """A refused open has written nothing, so the table at `merged` is still the
+    earlier merge's, whole: cleaning up after it would delete a good file."""
+    part = tmp_path / "a.txt"
+    part.write_text(HEADER + _row("M1", "seq0", 10.0))
+    # Positive control: the earlier merge.
+    merged = merge_fimo_tsvs([part], tmp_path / "m.tsv")
+    assert merged.read_text() == part.read_text()
+
+    def refuse_merged(path, mode="r", *args, **kwargs):
+        if Path(path) == merged:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(fimo_module, "open", refuse_merged, raising=False)
+    with pytest.raises(PermissionError) as e:
+        merge_fimo_tsvs([part], merged)
+    assert e.value.filename == str(merged)
+    assert merged.read_text() == part.read_text()
 
 
 def test_a_MEME_4_header_starting_with_hash_is_kept_once(tmp_path):

@@ -465,14 +465,8 @@ EXTRA_CALLS = {
         i.p, i.db, out, control=i.c, extra=extra, meme_bin=mb
     ),
 }
-EXTRA_BUG = (
-    "extra given as a str is exploded into one argv entry per character "
-    "(`cmd += list(extra)`); real AME 5.5.9 exits 1 on extra='--seed 7' with "
-    "its usage text, and real SEA (fixed on main by d78ef47) exited 0 with the "
-    "seed never applied"
-)
-# The refusal main's d78ef47 gave run_sea, and run_streme's, whole. AME has none
-# yet, so for it the test asks only for a TypeError that names `extra`.
+# The refusal main's d78ef47 gave run_sea, and run_streme's, whole. For AME the
+# test asks only for a TypeError that names `extra`.
 EXTRA_REFUSAL = {
     "sea": (
         "extra must be a list of arguments, got a str: '--seed 7'; "
@@ -485,24 +479,13 @@ EXTRA_REFUSAL = {
 }
 
 
-@pytest.mark.parametrize(
-    "tool",
-    [
-        pytest.param(
-            t,
-            marks=()
-            if t in EXTRA_REFUSAL or t == "ame"
-            else pytest.mark.xfail(
-                strict=True, raises=pytest.fail.Exception, reason=EXTRA_BUG
-            ),
-        )
-        for t in EXTRA_CALLS
-    ],
-)
+@pytest.mark.parametrize("tool", EXTRA_CALLS)
 def test_extra_given_as_one_string_is_refused_not_split_into_characters(
     tmp_path, meme, tool
 ):
-    """Open: streme.py:141-142, ame.py:144-145. Fixed: sea.py:164-171."""
+    """Each wrapper once ran `cmd += list(extra)`, one argv entry per character:
+    real AME 5.5.9 exits 1 on extra='--seed 7' with its usage text, and real SEA
+    exited 0 with the seed never applied. All three now refuse a str."""
     i = _inputs(tmp_path)
     meme.reply = CALLS[tool][1]
     call = EXTRA_CALLS[tool]

@@ -23,9 +23,7 @@ reached through `meme_bin=` -- so the beliefs the mocks encode (a SIGKILLed
 child reports -9; `subprocess.run` kills its child on KeyboardInterrupt; a bare
 `Popen` does not) are checked against the kernel, not asserted.
 
-Each `xfail(strict=True)` below is a reproduced defect, failing on the
-assertion its reason names; the assertions before it in the same test are the
-positive controls and pass.
+In each test the assertions before the cut-short run are the positive controls.
 """
 
 from __future__ import annotations
@@ -265,10 +263,6 @@ _SEA_OC_LEAVES = (
     "run_sea(text=False) never removes sea.tsv after a failed launch, so a SEA "
     "killed or interrupted mid-write leaves a partial table that starts RANK\\t"
 )
-
-
-def _xf(reason: str):
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)
 
 
 ENDINGS = [
@@ -591,11 +585,6 @@ def test_parallel_interrupted_while_launching_stops_launched_children(
 
 
 @pytest.mark.filterwarnings(NO_QVALUE_WARNING)
-@_xf(
-    "merge_fimo_tsvs writes outdir/fimo.tsv in place, so an interrupt mid-merge "
-    "leaves a header-only fimo.tsv after run_fimo_parallel raised, against its "
-    "docstring"
-)
 def test_parallel_interrupted_mid_merge_leaves_no_table(
     inputs, tmp_path, popen_ctl, monkeypatch
 ):

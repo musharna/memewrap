@@ -109,9 +109,6 @@ REAL_FIMO_OC_TSV = (
     + "PLANTED1\tplanted\tseq93\t1\t8\t+\t16\t1.47e-05\t0.00425\tTGTCTCTC\n"
     + FIMO_TRAILER
 )
-# `fimo --oc oc --thresh abc`, `0`, `-1` or `nan`: exit 0, comments only.
-# `fimo --text` with the same thresholds: exit 0, nothing on stdout.
-REAL_FIMO_OC_NO_HITS = FIMO_TRAILER
 
 REAL_SEA_TSV = (
     "RANK\tDB\tID\tALT_ID\tCONSENSUS\tTP\tTP%\tFP\tFP%\tENR_RATIO\tSCORE_THR\t"
@@ -923,13 +920,6 @@ def test_run_fimo_parallel_refuses_zero_chunks(env, meme_bin, inputs, tmp_path):
 FIMO_ZERO_THRESHOLDS = ["le-4", "abc", 0, -1e-4, math.nan]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="run_fimo now refuses a thresh FIMO reads as 0, but this test's "
-    "'Today:' block still asserts the old 'no hits' result for those same "
-    "thresholds, so it stops there; drop that block, then this marker",
-)
 def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
     env, meme_bin, inputs, tmp_path
 ):
@@ -939,16 +929,8 @@ def test_run_fimo_refuses_a_threshold_fimo_reads_as_zero(
     build_feature_matrix the all-zero matrix: a "no motif occurs anywhere"
     result from a configuration slip. run_sea refuses `thresh <= 0`."""
     p, db = inputs["p"], inputs["db"]
-    env.reply["fimo"] = (0, "", REAL_FIMO_OC_NO_HITS)
     out = tmp_path / "f" / "hits.tsv"
-    # Today: each returns FIMO's empty "no hits" table (the replay above).
-    for thresh in FIMO_ZERO_THRESHOLDS:
-        for text in (False, True):
-            assert run_fimo(p, db, out, thresh=thresh, text=text).read_text() == ""
-
     # Positive control: a real threshold runs and its hits come back.
-    env.reply.clear()
-    env.calls.clear()
     assert run_fimo(p, db, out, thresh="1e-4").read_text().startswith(FIMO_HEADER)
     assert len(env.calls) == 1
 
