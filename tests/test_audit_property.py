@@ -771,12 +771,6 @@ def test_match_count_does_not_depend_on_what_the_motifs_are_called(
         ),
         pytest.param(
             ("q.meme", ["shuffle_1/out/streme.txt", "shuffle_2/out/streme.txt"]),
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="match_count's default outdir (tomtom.py:191-192) is named for "
-                "the target's parent name only, so same-named parents collide",
-            ),
             id="same-named-parent-directories",
         ),
     ],
@@ -802,7 +796,7 @@ def test_every_default_comparison_keeps_its_own_detail_on_disk(tmp_path, meme, l
     assert [a[-1] for a in meme.launched("tomtom")] == [str(t) for t in targets]
     seen = {
         tid
-        for tsv in q.parent.glob("tomtom_vs_*/tomtom.tsv")
+        for tsv in q.parent.glob("tomtom_*_vs_*/tomtom.tsv")
         for tid in read_tomtom(tsv)["Target_ID"]
     }
     assert seen == {f"T{i}" for i in range(len(targets))}

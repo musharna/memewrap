@@ -25,6 +25,7 @@ import pytest
 from conftest import completed
 
 import memewrap
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AME_SHUFFLE,
     AmeError,
@@ -440,7 +441,7 @@ def test_match_count_counts_distinct_queries_strictly_below_q_thresh(
     fake_run.reply = _tomtom_writes(table)
     assert match_count(q, t, q_thresh=0.1, meme_bin=meme_bin) == 2
     assert match_count(q, t, q_thresh=0.6, meme_bin=meme_bin) == 4
-    expected_oc = tmp_path / "run" / "tomtom_vs_jaspar"
+    expected_oc = _default_outdir(q, t)
     assert fake_run.argvs[0] == [
         str(meme_bin / "tomtom"), "-oc", str(expected_oc), "-no-ssc", "-thresh",
         "1.0", "-dist", "ed", "-min-overlap", "4", str(q), str(t),
@@ -472,9 +473,11 @@ def test_match_count_default_outdirs_differ_for_targets_in_one_directory(
         return _oc_dir(fake_run.argvs[-1], "-oc")
 
     # Positive control: the documented streme.txt case, one directory per target.
-    a = oc_for(_file(tmp_path / "null_a" / "streme.txt", "MEME version 5\n"))
-    b = oc_for(_file(tmp_path / "null_b" / "streme.txt", "MEME version 5\n"))
-    assert (a, b) == (q.parent / "tomtom_vs_null_a", q.parent / "tomtom_vs_null_b")
+    in_a = _file(tmp_path / "null_a" / "streme.txt", "MEME version 5\n")
+    in_b = _file(tmp_path / "null_b" / "streme.txt", "MEME version 5\n")
+    a, b = oc_for(in_a), oc_for(in_b)
+    assert (a, b) == (_default_outdir(q, in_a), _default_outdir(q, in_b))
+    assert a != b
 
     # The docstring: "repeated calls with one query and many targets do not
     # overwrite each other".

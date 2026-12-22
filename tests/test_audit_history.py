@@ -26,6 +26,7 @@ import pandas as pd
 import pytest
 from conftest import completed
 
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AmeError,
     MemeToolNotFound,
@@ -682,7 +683,7 @@ def test_match_count_runs_tomtom_permissively_and_counts_at_q_thresh(
     tdir.mkdir()
     t = tdir / "streme.txt"
     t.write_text(MEME_DB)
-    outdir = tmp_path / "tomtom_vs_null_3"
+    outdir = _default_outdir(q, t)
     table = (
         TT_HEADER
         + _tt_row("A", "X", "0.05")
@@ -745,11 +746,12 @@ def test_match_count_gives_each_streme_output_its_own_outdir(
     for name in tables:
         assert match_count(q, tmp_path / name / "streme.txt", meme_bin=bindir) == 1
     assert [_oc(a) for a in fake_run.argvs] == [
-        tmp_path / "tomtom_vs_observed",
-        tmp_path / "tomtom_vs_perm_0",
+        _default_outdir(q, tmp_path / "observed" / "streme.txt"),
+        _default_outdir(q, tmp_path / "perm_0" / "streme.txt"),
     ]
     for name, table in tables.items():
-        assert (tmp_path / f"tomtom_vs_{name}" / "tomtom.tsv").read_text() == table
+        detail = _default_outdir(q, tmp_path / name / "streme.txt") / "tomtom.tsv"
+        assert detail.read_text() == table
 
 
 def test_verify_meme_db_does_not_take_an_html_error_page_for_a_database(tmp_path):

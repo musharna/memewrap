@@ -25,6 +25,7 @@ from unittest import mock
 
 import pytest
 
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AME_SHUFFLE,
     AmeError,
@@ -484,8 +485,8 @@ def test_match_count_into_separate_target_dirs_keeps_both_tables(
     assert match_count(q, b, meme_bin=bindir) == 1
     assert sorted(p.name for p in q.parent.iterdir()) == [
         "query.meme",
-        "tomtom_vs_run_a",
-        "tomtom_vs_run_b",
+        _default_outdir(q, a).name,
+        _default_outdir(q, b).name,
     ]
 
 

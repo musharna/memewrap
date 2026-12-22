@@ -142,17 +142,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 - **`run_fimo(text=True)` no longer writes through a symlink planted at
   `.<name>.part`.** The partial-output file is removed and created anew (`O_EXCL`),
   so FIMO's output cannot overwrite the link's target.
-- **`match_count`'s default outdir no longer collides for targets in one directory.**
-  It was named `tomtom_vs_<dir>` from the target's directory alone, for every target,
-  so `nulls/null_1.meme` and `nulls/null_2.meme` (or `db/jaspar.meme` and
-  `db/hocomoco.meme`) ran in one directory and each comparison deleted the last one's
-  `tomtom.tsv`; concurrent calls could read each other's table and return the wrong
-  count. The default is now `tomtom_vs_<dir>_<stem>`, and stays `tomtom_vs_<dir>` only
-  for STREME's generic `streme.txt`. Behaviour change: a non-`streme.txt` target's
-  default outdir has a new name (`db/planted.meme` gives `tomtom_vs_db_planted`, not
-  `tomtom_vs_db`). Two queries in one directory against one target, and `streme.txt`
-  targets whose directories share a name, still share a default outdir; pass `outdir`
-  for those.
+- **`match_count`'s default outdir is one per comparison.** It was named
+  `tomtom_vs_<dir>` from the target's directory alone, so `nulls/null_1.meme` and
+  `nulls/null_2.meme`, `shuffle_1/out/streme.txt` and `shuffle_2/out/streme.txt`, or
+  two queries in one directory against one target ran in one directory: each
+  comparison deleted the last one's `tomtom.tsv`, and concurrent calls could read each
+  other's table and return the wrong count. The default is now
+  `tomtom_<query>_vs_<dir>_<stem>_<code>` (no `<stem>` for STREME's generic
+  `streme.txt`), where the 8-digit code comes from the query's file name and the
+  target's path relative to the query. Behaviour change: every default outdir has a new
+  name (`Q1.meme` against `db/planted.meme` gives `tomtom_Q1_vs_db_planted_<code>`, not
+  `tomtom_vs_db`), so a rerun writes beside an older version's directory instead of
+  replacing it; pass `outdir` to keep a fixed name.
 - **`run_streme` interrupted mid-run no longer leaves a 0-byte `streme.txt`.** STREME
   truncates `streme.txt` before it reads a sequence, and the file was removed only
   after a non-zero exit. Ctrl-C (`KeyboardInterrupt`) or any other exception out of

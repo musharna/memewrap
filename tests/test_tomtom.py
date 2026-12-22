@@ -6,12 +6,14 @@ import random
 import subprocess
 import sys
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
 from conftest import requires_meme
+from memewrap.tomtom import _default_outdir
 from memewrap.tomtom import TomtomError, match_count, read_tomtom, run_tomtom
 from memewrap.tools import MemeToolNotFound, find_tool
 
@@ -222,8 +224,9 @@ def test_the_default_outdir_does_not_collide_across_targets(tmp_path, motif_db):
     match_count(query, a / "streme.txt", q_thresh=0.5)
     match_count(query, b / "streme.txt", q_thresh=0.5)
 
-    assert (tmp_path / "tomtom_vs_targ_a" / "tomtom.tsv").is_file()
-    assert (tmp_path / "tomtom_vs_targ_b" / "tomtom.tsv").is_file()
+    outs = {_default_outdir(query, d / "streme.txt") for d in (a, b)}
+    assert len(outs) == 2
+    assert all((o / "tomtom.tsv").is_file() for o in outs)
 
 
 @requires_meme
@@ -675,7 +678,7 @@ def test_the_default_outdir_is_beside_the_query_named_for_the_targets_dir(
     (t,) = _motif_files(tmp_path / "targ_a", "streme.txt")
 
     assert match_count(q, t, meme_bin=bindir) == 1
-    auto = tmp_path / "q" / "tomtom_vs_targ_a"
+    auto = _default_outdir(q, t)
     assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, auto, q, t)
     assert (auto / "tomtom.tsv").read_text() == REAL_TT_SELF_TSV
 
@@ -683,17 +686,17 @@ def test_the_default_outdir_is_beside_the_query_named_for_the_targets_dir(
     monkeypatch.chdir(tmp_path)
     _motif_files(tmp_path, "null_7.meme")
     assert match_count(q, "null_7.meme", meme_bin=str(bindir)) == 1
-    stem = tmp_path / "q" / "tomtom_vs_null_7"
+    stem = _default_outdir(q, Path("null_7.meme"))
     assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, stem, q, "null_7.meme")
 
     given = tmp_path / "given"
     assert match_count(str(q), str(t), outdir=str(given), meme_bin=bindir) == 1
     assert fake_tomtom.argvs[-1] == _count_argv(fake_tomtom.exe, given, q, t)
-    assert sorted(p.name for p in (tmp_path / "q").iterdir()) == [
+    assert {p.name for p in (tmp_path / "q").iterdir()} == {
         "query.meme",
-        "tomtom_vs_null_7",
-        "tomtom_vs_targ_a",
-    ]
+        stem.name,
+        auto.name,
+    }
 
 
 @requires_meme
@@ -996,11 +999,11 @@ def test_run_tomtom_argv_is_exe_outdir_flags_query_then_targets_in_order(
 @pytest.mark.parametrize(
     ("target", "dirname"),
     [
-        ("run_1/streme.txt", "tomtom_vs_run_1"),
-        ("perm/0007/streme.txt", "tomtom_vs_0007"),
-        ("null_7.meme", "tomtom_vs_null_7"),
-        ("db.v2.meme", "tomtom_vs_db.v2"),
-        ("Mötif dir/streme.txt", "tomtom_vs_Mötif dir"),
+        ("run_1/streme.txt", "tomtom_query_vs_run_1_bebe0286"),
+        ("perm/0007/streme.txt", "tomtom_query_vs_0007_1580db5f"),
+        ("null_7.meme", "tomtom_query_vs_null_7_d9dfb6cb"),
+        ("db.v2.meme", "tomtom_query_vs_db.v2_2e0a844b"),
+        ("Mötif dir/streme.txt", "tomtom_query_vs_Mötif dir_5077ab4a"),
     ],
 )
 def test_the_default_outdir_is_the_query_dir_and_the_targets_dir_or_stem(
@@ -1016,3 +1019,32 @@ def test_the_default_outdir_is_the_query_dir_and_the_targets_dir_or_stem(
     expected = tmp_path / "q" / dirname
     assert fake_tomtom.argvs == [_count_argv(fake_tomtom.exe, expected, q, t)]
     assert (expected / "tomtom.tsv").is_file()
+
+
+def test_the_default_outdir_survives_moving_the_project(tmp_path, monkeypatch):
+    """The code comes from the target's path FROM the query, however each is
+    spelled, so a rerun after a move reuses its directory."""
+    monkeypatch.chdir(tmp_path)
+    here = _default_outdir(Path("a/q/s.meme"), Path("a/db/t.meme"))
+    assert (
+        _default_outdir(tmp_path / "a/q/s.meme", Path("a/db/t.meme")).name == here.name
+    )
+    assert _default_outdir(Path("b/q/s.meme"), Path("b/db/t.meme")).name == here.name
+    # Positive control: another target, and another query, each change it.
+    assert (
+        _default_outdir(Path("a/q/s.meme"), Path("a/db2/db/t.meme")).name != here.name
+    )
+    assert _default_outdir(Path("a/q/s.txt"), Path("a/db/t.meme")).name != here.name
+
+
+@pytest.mark.parametrize("char", ["x", "é", "\udcff"])
+def test_long_names_still_make_a_directory_the_filesystem_takes(tmp_path, char):
+    size = len(os.fsencode(char))
+    query = tmp_path / (char * (240 // size) + ".meme")
+    outs = [
+        _default_outdir(query, tmp_path / (char * (240 // size) + f"{i}.meme"))
+        for i in range(2)
+    ]
+    for out in outs:
+        out.mkdir()  # OSError: File name too long, if the name is not cut
+    assert outs[0] != outs[1]

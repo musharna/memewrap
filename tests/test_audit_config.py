@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AME_SHUFFLE,
     MemeToolNotFound,
@@ -645,10 +646,10 @@ def test_run_tomtom_and_match_count_defaults(env, meme_bin, inputs, tmp_path):
     ]
 
     # match_count runs TOMTOM permissively (1.0, no-ssc) and filters at 0.1,
-    # into a directory named for the target's directory and file, beside the query.
+    # into its own default directory beside the query.
     env.calls.clear()
     assert match_count(db, db) == 2  # PLANTED1 and DECOY1 self-match, q < 1e-3
-    default_out = db.parent / f"tomtom_vs_{db.parent.name}_{db.stem}"
+    default_out = _default_outdir(db, db)
     assert env.calls == [
         [
             exe,
@@ -684,7 +685,8 @@ def test_match_count_default_outdir_for_a_target_with_no_parent_name(
     db = inputs["db"]
     (env.cwd / "streme.txt").write_text(db.read_text())
     assert match_count(db, "streme.txt") == 2
-    assert _arg(env.calls[0], "-oc") == str(db.parent / "tomtom_vs_streme")
+    assert "_vs_streme_" in _arg(env.calls[0], "-oc")
+    assert _arg(env.calls[0], "-oc") == str(_default_outdir(db, Path("streme.txt")))
 
 
 def test_run_fimo_defaults_in_both_modes(env, meme_bin, inputs, tmp_path):

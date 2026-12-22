@@ -30,6 +30,7 @@ import pandas as pd
 import pytest
 
 from conftest import write_fasta
+from memewrap.tomtom import _default_outdir
 from memewrap.ame import AME_DTYPES, AmeError, run_ame
 from memewrap.fimo import (
     FimoError,
@@ -490,7 +491,7 @@ def test_match_count_default_outdir_is_named_for_the_targets_parent(tmp_path, me
     match_count(q, ta, meme_bin=meme.bindir)
     match_count(q, tb, meme_bin=meme.bindir)
     ocs = [a[a.index("-oc") + 1] for a in meme.argvs]
-    assert ocs == [str(tmp_path / "tomtom_vs_run_a"), str(tmp_path / "tomtom_vs_run_b")]
+    assert ocs == [str(_default_outdir(q, ta)), str(_default_outdir(q, tb))]
 
 
 def test_match_count_default_outdir_differs_for_targets_in_one_directory(

@@ -33,6 +33,7 @@ import pytest
 from conftest import completed
 
 import memewrap
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AME_SHUFFLE,
     DEFAULT_TOOLS,
@@ -403,7 +404,7 @@ def test_readme_discovery_scan_and_qvalue_example_runs(tmp_path, monkeypatch, me
     assert meme.argvs == [
         [exe("streme"), "--p", "primary.fa", "--n", "control.fa", "--oc", "out/streme",
          "--minw", "6", "--maxw", "12", "--dna", "--nmotifs", "5"],
-        [exe("tomtom"), "-oc", "out/streme/tomtom_vs_jaspar_plants", "-no-ssc",
+        [exe("tomtom"), "-oc", str(_default_outdir(Path("out/streme/streme.txt"), Path("jaspar_plants.meme"))), "-no-ssc",
          "-thresh", "1.0", "-dist", "ed", "-min-overlap", "4",
          "out/streme/streme.txt", "jaspar_plants.meme"],
         *[[exe("fimo"), "--text", "--thresh", "1e-4", "jaspar_plants.meme",
@@ -629,7 +630,7 @@ def test_match_count_default_outdirs_do_not_collide_for_one_query_many_targets(
         nulls.append(t)
     assert [match_count(query, t, meme_bin=meme.bin_dir) for t in nulls] == [1, 1]
     for i in range(2):
-        detail = query.parent / f"tomtom_vs_{i}" / "tomtom.tsv"
+        detail = _default_outdir(query, nulls[i]) / "tomtom.tsv"
         assert f"1-AAA\tN{i}\t" in detail.read_text()
 
     # Two reference databases side by side in one directory.
@@ -856,8 +857,7 @@ def test_match_count_counts_distinct_query_motifs_strictly_below_q_thresh(
     assert match_count(q, t, q_thresh=0.01, meme_bin=meme.bin_dir) == 1
     assert [a[a.index("-thresh") + 1] for a in meme.argvs] == ["1.0", "1.0"]
     # The detail file is the complete comparison, re-filterable on disk.
-    # Named for the target's directory and file (both files sit in tmp_path).
-    detail = tmp_path / f"tomtom_vs_{tmp_path.name}_t" / "tomtom.tsv"
+    detail = _default_outdir(q, t) / "tomtom.tsv"
     assert len(pd.read_csv(detail, sep="\t", comment="#")) == 4
     with pytest.raises(ValueError) as e:
         match_count(q, t, q_thresh=0.2, tomtom_thresh=0.1, meme_bin=meme.bin_dir)

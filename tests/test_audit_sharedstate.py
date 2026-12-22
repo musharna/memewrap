@@ -40,6 +40,7 @@ import memewrap.sea as sea
 import memewrap.streme as streme
 import memewrap.tomtom as tomtom
 import memewrap.tools as tools
+from memewrap.tomtom import _default_outdir
 from memewrap.ame import AME_DTYPES, AME_SHUFFLE, read_ame, run_ame
 from memewrap.fimo import FimoError, build_feature_matrix, run_fimo, run_fimo_parallel
 from memewrap.sea import SEA_DTYPES, read_sea, run_sea
@@ -159,8 +160,8 @@ def test_match_count_default_outdirs_are_distinct_for_targets_in_one_directory(
     assert match_count(query, a, meme_bin=bindir) == 1
     assert match_count(query, b, meme_bin=bindir) == 1
     oc_a, oc_b = _oc(fake_tomtom.argvs[0]), _oc(fake_tomtom.argvs[1])
-    assert oc_a == tmp_path / "q" / "tomtom_vs_targ_a"
-    assert oc_b == tmp_path / "q" / "tomtom_vs_targ_b"
+    assert oc_a == _default_outdir(query, a)
+    assert oc_b == _default_outdir(query, b)
     assert (oc_a / "tomtom.tsv").read_text() == _tt_table(str(a))
     assert (oc_b / "tomtom.tsv").read_text() == _tt_table(str(b))
 

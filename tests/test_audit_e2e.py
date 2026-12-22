@@ -44,6 +44,7 @@ import numpy as np
 import pytest
 
 from conftest import write_fasta
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     DEFAULT_TOOLS,
     ENRICHMENT_TOOLS,
@@ -532,7 +533,7 @@ def test_streme_motifs_pass_the_database_check_and_are_counted_by_tomtom(meme, i
     )
 
     assert match_count(streme_txt, inputs.db, q_thresh=0.1, meme_bin=bindir) == 1
-    tt_out = out / "tomtom_vs_db_planted"
+    tt_out = _default_outdir(streme_txt, inputs.db)
     assert meme.argvs[-1] == [
         meme.exe("tomtom"),
         *("-oc", str(tt_out), "-no-ssc", "-thresh", "1.0", "-dist", "ed"),
@@ -832,8 +833,8 @@ def test_match_count_keeps_each_targets_detail_when_targets_share_a_directory(
     assert match_count(q, a, meme_bin=meme.bindir) == 1
     assert match_count(q, b, meme_bin=meme.bindir) == 1
     assert [_after(argv, "-oc") for argv in meme.argvs] == [
-        str(tmp_path / "q" / "tomtom_vs_targ_a"),
-        str(tmp_path / "q" / "tomtom_vs_targ_b"),
+        str(_default_outdir(q, a)),
+        str(_default_outdir(q, b)),
     ]
 
     meme.argvs.clear()
