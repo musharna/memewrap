@@ -149,7 +149,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
   comparison deleted the last one's `tomtom.tsv`, and concurrent calls could read each
   other's table and return the wrong count. The default is now
   `tomtom_<query>_vs_<dir>_<stem>_<code>` (no `<stem>` for STREME's generic
-  `streme.txt`), where the 8-digit code comes from the query's file name and the
+  `streme.txt`), where the 12-digit code comes from the query's file name and the
   target's path relative to the query. Behaviour change: every default outdir has a new
   name (`Q1.meme` against `db/planted.meme` gives `tomtom_Q1_vs_db_planted_<code>`, not
   `tomtom_vs_db`), so a rerun writes beside an older version's directory instead of

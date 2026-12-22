@@ -213,15 +213,18 @@ def _default_outdir(query: Path, target: Path) -> Path:
     tag = "_".join(p for p in parts if p) or target.stem
     path = os.path.relpath(target, query.parent)
     key = os.fsencode(query.name) + b"\0" + os.fsencode(path)
-    code = hashlib.sha256(key).hexdigest()[:8]
+    code = hashlib.sha256(key).hexdigest()[:12]
     return query.parent / f"tomtom_{_clip(query.stem)}_vs_{_clip(tag)}_{code}"
 
 
 def _clip(name: str) -> str:
     """`name` cut to 100 bytes, so two of them stay under the 255-byte limit
     filesystems put on a directory name."""
-    raw = os.fsencode(name)
-    return name if len(raw) <= 100 else raw[:100].decode("utf-8", "ignore")
+    # By character, not by byte: a cut inside one would leave a broken name, and
+    # a name that is not UTF-8 is still a name.
+    while len(os.fsencode(name)) > 100:
+        name = name[:-1]
+    return name
 
 
 def match_count(
@@ -260,8 +263,8 @@ def match_count(
     `outdir` defaults to a directory beside the query, one per comparison, so
     no two of them overwrite each other: `tomtom_<query>_vs_<dir>_<stem>_<code>`
     for a target `<dir>/<stem>.meme`, and `tomtom_<query>_vs_<dir>_<code>` for a
-    STREME `<dir>/streme.txt`. `<code>` is 8 hex digits that differ whenever the
-    query's file name or the target's path does; repeating a comparison reuses
+    STREME `<dir>/streme.txt`. `<code>` is 12 hex digits of a hash of the
+    query's file name and the target's path; repeating a comparison reuses
     its directory.
     """
     for name, value in (("q_thresh", q_thresh), ("tomtom_thresh", tomtom_thresh)):

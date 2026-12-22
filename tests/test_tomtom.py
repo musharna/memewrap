@@ -999,11 +999,11 @@ def test_run_tomtom_argv_is_exe_outdir_flags_query_then_targets_in_order(
 @pytest.mark.parametrize(
     ("target", "dirname"),
     [
-        ("run_1/streme.txt", "tomtom_query_vs_run_1_bebe0286"),
-        ("perm/0007/streme.txt", "tomtom_query_vs_0007_1580db5f"),
-        ("null_7.meme", "tomtom_query_vs_null_7_d9dfb6cb"),
-        ("db.v2.meme", "tomtom_query_vs_db.v2_2e0a844b"),
-        ("Mötif dir/streme.txt", "tomtom_query_vs_Mötif dir_5077ab4a"),
+        ("run_1/streme.txt", "tomtom_query_vs_run_1_bebe0286e6e1"),
+        ("perm/0007/streme.txt", "tomtom_query_vs_0007_1580db5fd0ae"),
+        ("null_7.meme", "tomtom_query_vs_null_7_d9dfb6cb5391"),
+        ("db.v2.meme", "tomtom_query_vs_db.v2_2e0a844b7d9d"),
+        ("Mötif dir/streme.txt", "tomtom_query_vs_Mötif dir_5077ab4ac0de"),
     ],
 )
 def test_the_default_outdir_is_the_query_dir_and_the_targets_dir_or_stem(
@@ -1048,3 +1048,6 @@ def test_long_names_still_make_a_directory_the_filesystem_takes(tmp_path, char):
     for out in outs:
         out.mkdir()  # OSError: File name too long, if the name is not cut
     assert outs[0] != outs[1]
+    # Cut, not dropped: 100 bytes of each name are still there to read.
+    kept = char * (100 // size)
+    assert outs[0].name.startswith(f"tomtom_{kept}_vs_")
