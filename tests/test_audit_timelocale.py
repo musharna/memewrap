@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -324,7 +325,7 @@ def test_streme_failure_quoting_a_non_utf8_path_is_a_StremeError(tmp_path, fake_
     argv = fake_meme.argvs.pop()
     assert argv[:3] == [str(fake_meme.bindir / "streme"), "--p", str(p)]
     assert str(e.value) == (
-        f"streme exited 1\n  command: {' '.join(argv)}\n"
+        f"streme exited 1\n  command: {shlex.join(argv)}\n"
         f"  stderr: {_streme_bad_letter(str(p)).strip()}"
     )
     assert sorted(x.name for x in out.iterdir()) == []
@@ -337,7 +338,7 @@ def test_streme_failure_quoting_a_non_utf8_path_is_a_StremeError(tmp_path, fake_
     with pytest.raises(StremeError) as e:
         run_streme(p, c, out, meme_bin=fake_meme.bindir)
     argv = fake_meme.argvs.pop()
-    prefix = f"streme exited 1\n  command: {' '.join(argv)}\n  stderr: "
+    prefix = f"streme exited 1\n  command: {shlex.join(argv)}\n  stderr: "
     assert str(e.value) in {prefix + s.strip() for s in _decodings(raw)}
     assert sorted(x.name for x in out.iterdir()) == []
 
@@ -356,7 +357,7 @@ def test_tomtom_failure_quoting_a_non_utf8_path_is_a_TomtomError(tmp_path, fake_
     argv = fake_meme.argvs.pop()
     assert argv[-2:] == [str(q), str(target)]
     assert str(e.value) == (
-        f"tomtom exited 1\n  command: {' '.join(argv)}\n"
+        f"tomtom exited 1\n  command: {shlex.join(argv)}\n"
         f"  stderr: {_tt_fail_stderr(str(q)).strip()}"
     )
 
@@ -367,7 +368,7 @@ def test_tomtom_failure_quoting_a_non_utf8_path_is_a_TomtomError(tmp_path, fake_
     with pytest.raises(TomtomError) as e:
         run_tomtom(q, target, tmp_path / "bad", meme_bin=fake_meme.bindir)
     argv = fake_meme.argvs.pop()
-    prefix = f"tomtom exited 1\n  command: {' '.join(argv)}\n  stderr: "
+    prefix = f"tomtom exited 1\n  command: {shlex.join(argv)}\n  stderr: "
     assert str(e.value) in {prefix + s.strip() for s in _decodings(raw)}
 
 

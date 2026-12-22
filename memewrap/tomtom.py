@@ -28,6 +28,7 @@ import contextlib
 import hashlib
 import io
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def run_tomtom(
         if proc.returncode != 0:
             raise TomtomError(
                 f"tomtom exited {proc.returncode}\n"
-                f"  command: {' '.join(cmd)}\n"
+                f"  command: {shlex.join(cmd)}\n"
                 f"  stderr: {stderr}"
             )
     except BaseException:
@@ -146,7 +147,7 @@ def run_tomtom(
         # Exit 0 and no table: stderr is the only account of why.
         raise TomtomError(
             f"tomtom exited 0 but wrote no tomtom.tsv in {outdir}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
     return tsv

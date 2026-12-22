@@ -154,7 +154,8 @@ SEA and AME HTML templates have no data section: `sea --oc` exits 1 _after_ writ
 as "nothing enriched". `text=False` is there for intact installs; a non-zero
 exit raises `SeaError` / `AmeError` with the tool's stderr either way.
 
-**`verify_meme_db` checks the MEME version header, and takes `expect_min`.**
+**`verify_meme_db` checks the MEME version header, and `.require(expect_min=...)` on
+its result checks the count.**
 Counting `^MOTIF` alone validates any file that mentions motifs at line start.
 And `ok` cannot express "I expected JASPAR plants CORE and got nine motifs" — a
 truncated download parses cleanly, finds fewer hits, and reads as a result.
@@ -166,7 +167,7 @@ pip install -e '.[dev]'
 pytest
 ```
 
-87 tests. The MEME-dependent ones **run by default** and skip individually, with
+The MEME-dependent tests **run by default** and skip individually, with
 a reason, only when the binaries are absent — a wrapper verified against a mocked
 `subprocess.run` proves the mock matches the wrapper, which is the one
 relationship that cannot break in production.

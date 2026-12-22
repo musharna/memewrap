@@ -43,6 +43,7 @@ from __future__ import annotations
 import math
 import numbers
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -202,7 +203,9 @@ def run_streme(
         # command and the exit code -- STREME's actual complaint ("sequences too
         # short", "alphabet mismatch") sits in .stderr and never gets printed,
         # so the failure reads as unexplained. Both failure reports carry it.
-        report = f"  command: {' '.join(cmd)}\n  stderr: {proc.stderr.strip()[-2000:]}"
+        report = (
+            f"  command: {shlex.join(cmd)}\n  stderr: {proc.stderr.strip()[-2000:]}"
+        )
         if proc.returncode != 0:
             raise StremeError(f"streme exited {proc.returncode}\n{report}")
         if not out.is_file():

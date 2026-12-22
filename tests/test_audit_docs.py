@@ -562,18 +562,10 @@ def test_every_wrapper_raises_MemeToolNotFound_naming_where_it_looked(tmp_path, 
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="README documents verify_meme_db(..., expect_min=); only "
-    "MotifDb.require(expect_min=) exists, so the README call raises TypeError",
-)
-def test_readme_verify_meme_db_takes_expect_min(tmp_path):
-    """README: "`verify_meme_db` checks the MEME version header, and takes
-    `expect_min`." """
+def test_readme_puts_expect_min_on_the_record_verify_meme_db_returns(tmp_path):
+    assert "`.require(expect_min=...)` on its result" in " ".join(_readme().split())
     db = tmp_path / "jaspar.meme"
     db.write_text(MEME_DB + _motif("MA1") + _motif("MA2"))
-    # Positive control: the API that does exist enforces the count.
     record = MotifDb(path=db, n_motifs=2, meme_version="4", exists=True)
     assert verify_meme_db(db) == record
     assert verify_meme_db(db).require(expect_min=2) == record
@@ -583,8 +575,9 @@ def test_readme_verify_meme_db_takes_expect_min(tmp_path):
         f"{db} has 2 motifs, expected at least 3. A truncated download parses "
         f"cleanly and simply finds fewer hits, which reads as a biological result."
     )
-    # The README's spelling.
-    assert verify_meme_db(db, expect_min=2) == record
+    # The count is not a verify_meme_db argument, which the README once said.
+    with pytest.raises(TypeError, match="expect_min"):
+        verify_meme_db(db, expect_min=2)
 
 
 def test_verify_meme_db_refuses_an_html_error_page_that_mentions_motifs(tmp_path):
@@ -1051,30 +1044,6 @@ def _test_functions(path: Path) -> dict[str, ast.FunctionDef]:
     }
 
 
-def _collected(path: Path) -> int:
-    """Items pytest collects from a test module: each test function, times the
-    number of argvalues in each `parametrize` on it (a list/tuple display)."""
-    total = 0
-    for fn in _test_functions(path).values():
-        n = 1
-        for d in fn.decorator_list:
-            if (
-                isinstance(d, ast.Call)
-                and isinstance(d.func, ast.Attribute)
-                and d.func.attr == "parametrize"
-            ):
-                values = d.args[1] if len(d.args) > 1 else None
-                for k in d.keywords:
-                    if k.arg == "argvalues":
-                        values = k.value
-                assert isinstance(values, (ast.List, ast.Tuple)), (
-                    f"{path.name}:{d.lineno}: argvalues is not a literal display"
-                )
-                n *= len(values.elts)
-        total += n
-    return total
-
-
 def test_names_the_docs_cite_exist():
     """read_tomtom's docstring cites a test by name; MANIFEST.in lists the
     conftest fixtures the suite depends on; README cites test_fimo.py's
@@ -1127,19 +1096,7 @@ def test_the_benchmark_commands_use_flags_run_bench_defines():
     assert "--no-such-flag" not in defined
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="README 'Tests' says '87 tests'; the suite (this file excluded) "
-    "collects 179 as of 2026-12-15",
-)
-def test_the_readme_test_count_is_the_suites():
-    files = sorted(p for p in TESTS.glob("test_*.py") if p != THIS_FILE)
-    counted = sum(_collected(p) for p in files)
-    # Positive control on the counter: test_packaging has three plain tests;
-    # test_tomtom's one two-way parametrize adds one item.
-    assert _collected(TESTS / "test_packaging.py") == 3
-    tomtom = TESTS / "test_tomtom.py"
-    assert _collected(tomtom) == len(_test_functions(tomtom)) + 1
-    claimed = int(re.search(r"^(\d+) tests\.", _readme(), re.M).group(1))
-    assert claimed == counted, f"README says {claimed}, the suite has {counted}"
+def test_the_readme_states_no_test_count():
+    """It said "87 tests" long after the suite had passed 179."""
+    assert re.search(r"\b\d+ tests\b", "87 tests. The")  # control on the pattern
+    assert re.findall(r"\b\d+ tests\b", _readme()) == []
