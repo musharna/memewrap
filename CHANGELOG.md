@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions: SemV
 
 ### Fixed
 
+- **The `command:` line in a failure message can be pasted back into a shell.** It
+  joined the arguments with spaces, so a path like `my data/seqs.fa` read as two
+  arguments. All five wrappers now quote it as a shell needs.
+- **README: `expect_min` belongs to `.require()`, not `verify_meme_db`.** The call the
+  README described raised `TypeError`. The stale count of tests is gone.
 - **`run_fimo_parallel` gives the same file for every `n_chunks`.** Records are dealt
   to chunks round-robin, and the chunk outputs were concatenated chunk by chunk, so
   the merged `fimo.tsv`'s row order changed with `n_chunks`. Rows are now merged in

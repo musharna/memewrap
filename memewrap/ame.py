@@ -35,6 +35,7 @@ are `adj_p-value` (corrected for the partitions tried per motif) and `E-value`
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -189,7 +190,7 @@ def _run(cmd: list[str], tsv: Path, text: bool) -> None:
     if proc.returncode != 0:
         raise AmeError(
             f"ame exited {proc.returncode}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
     if text and proc.stdout.startswith(_HEADER):
@@ -205,7 +206,7 @@ def _run(cmd: list[str], tsv: Path, text: bool) -> None:
     if not _is_table(tsv):
         raise AmeError(
             f"ame exited 0 but produced no results table at {tsv}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
 

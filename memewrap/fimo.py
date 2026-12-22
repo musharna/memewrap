@@ -45,6 +45,7 @@ import math
 import os
 import queue
 import re
+import shlex
 import subprocess
 import threading
 import warnings
@@ -266,7 +267,7 @@ def run_fimo(
     )
     _raise_if_failed(proc, cmd)
     if not produced.is_file():
-        msg = f"fimo exited 0 but wrote no {produced}\n  command: {' '.join(cmd)}"
+        msg = f"fimo exited 0 but wrote no {produced}\n  command: {shlex.join(cmd)}"
         if stderr := _stderr_tail(proc):
             # The only account of why FIMO wrote nothing, if it gave one.
             msg += f"\n  stderr: {stderr}"
@@ -391,7 +392,7 @@ def _raise_if_failed(proc: subprocess.CompletedProcess, cmd: list[str]) -> None:
     if proc.returncode != 0:
         raise FimoError(
             f"fimo exited {proc.returncode}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {_stderr_tail(proc)}"
         )
 
@@ -631,7 +632,7 @@ def run_fimo_parallel(
                 stderr = (err or b"").decode("utf-8", "backslashreplace")
                 failures.append(
                     f"{o.name} (rc={p.returncode}): {stderr.strip()[-400:]}\n"
-                    f"    command: {' '.join(cmd)}"
+                    f"    command: {shlex.join(cmd)}"
                 )
             else:
                 outs.append(o)

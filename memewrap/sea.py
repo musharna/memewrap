@@ -51,6 +51,7 @@ rank on those, not on the underflowed value.
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -245,7 +246,7 @@ def _run(cmd: list[str], tsv: Path, text: bool) -> Path:
     if proc.returncode != 0:
         raise SeaError(
             f"sea exited {proc.returncode}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
     if text and proc.stdout.startswith("RANK\t"):
@@ -256,7 +257,7 @@ def _run(cmd: list[str], tsv: Path, text: bool) -> Path:
     if not tsv.is_file() or not tsv.read_bytes().startswith(b"RANK\t"):
         raise SeaError(
             f"sea exited 0 but produced no results table at {tsv}\n"
-            f"  command: {' '.join(cmd)}\n"
+            f"  command: {shlex.join(cmd)}\n"
             f"  stderr: {stderr}"
         )
     return tsv

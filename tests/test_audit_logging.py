@@ -418,33 +418,11 @@ def test_a_zero_exit_without_output_carries_the_command_and_the_tools_stderr(
     )
 
 
-_UNQUOTED = (
-    "{where} renders the command as ' '.join(cmd): a path with a space reads "
-    "as two arguments, so the logged command is not the one that ran"
-)
-
-
-@pytest.mark.parametrize(
-    "name, where",
-    [
-        ("streme", "streme.py:163"),
-        ("tomtom", "tomtom.py:111"),
-        ("sea", "sea.py:226"),
-        ("ame", "ame.py:152"),
-        ("fimo_oc", "fimo.py:220"),
-    ],
-)
-def test_the_command_in_a_failure_message_is_the_argv_that_ran(
-    name, where, tmp_path, fake, request
-):
+@pytest.mark.parametrize("name", ["streme", "tomtom", "sea", "ame", "fimo_oc"])
+def test_the_command_in_a_failure_message_is_the_argv_that_ran(name, tmp_path, fake):
     """`command:` is there to be re-run. Split as a shell would split it, it
     must give back the argv the wrapper handed to subprocess. The positive
     control is the same failure under a directory without a space."""
-    request.applymarker(
-        pytest.mark.xfail(
-            strict=True, raises=AssertionError, reason=_UNQUOTED.format(where=where)
-        )
-    )
     case = CASES[name]
     _configure(fake, stderr=COMPLAINT, returncode=1)
 
