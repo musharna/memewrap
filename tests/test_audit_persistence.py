@@ -231,14 +231,10 @@ def _inputs(tmp_path) -> tuple[Path, Path, Path]:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="run_sea(text=False) leaves the header-only sea.tsv a failed `sea --oc` wrote",
-)
 def test_a_failed_sea_oc_run_leaves_no_header_only_table(tmp_path, fake_sea):
     """sea.py's docstring: the bioconda 5.5.9 `sea --oc` exits 1 and leaves a
     header-only sea.tsv, "indistinguishable from nothing was enriched". run_sea
-    raises SeaError -- and leaves that file where the caller reads results."""
+    raises SeaError and removes that file."""
     p, c, m = _inputs(tmp_path)
     out = tmp_path / "out"
     tsv = out / "sea.tsv"
@@ -259,10 +255,8 @@ def test_a_failed_sea_oc_run_leaves_no_header_only_table(tmp_path, fake_sea):
         f"  command: {fake_sea.exe} --oc {out} --p {p} --n {c} --m {m}\n"
         "  stderr: FATAL: Template does not contain data section."
     )
-    # The earlier table is gone (run_sea unlinks it before launch) ...
-    assert tsv.read_text() != REAL_SEA_TSV
-    # ... but the failed run's header-only table, which read_sea reads as
-    # "no motif enriched", is left in its place.
+    # Neither the earlier run's table nor the failed run's header-only one, which
+    # read_sea reads as "no motif enriched".
     assert not tsv.exists(), f"a failed run left sea.tsv: {tsv.read_text()!r}"
 
 

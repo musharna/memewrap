@@ -38,6 +38,7 @@ from pathlib import Path
 import pytest
 
 from conftest import requires_enrichment, requires_meme
+from memewrap.tomtom import _default_outdir
 from memewrap import (
     AME_SHUFFLE,
     FimoError,
@@ -544,9 +545,9 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
 
     # Positive control: the case the docstring was written for.
     assert match_count(q, r1 / "streme.txt") == 1
-    assert oc_of_last_call() == tmp_path / "query" / "tomtom_vs_run1"
+    assert oc_of_last_call() == _default_outdir(q, r1 / "streme.txt")
     assert match_count(q, r2 / "streme.txt") == 1
-    assert oc_of_last_call() == tmp_path / "query" / "tomtom_vs_run2"
+    assert oc_of_last_call() == _default_outdir(q, r2 / "streme.txt")
 
     a = _meme_db(tmp_path / "dbs" / "a.meme")
     b = _meme_db(tmp_path / "dbs" / "b.meme")

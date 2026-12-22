@@ -50,6 +50,7 @@ from pathlib import Path
 
 import pytest
 
+from memewrap.tomtom import _default_outdir
 from memewrap import fimo as fimo_module
 from memewrap.ame import AmeError, run_ame
 from memewrap.fimo import run_fimo, run_fimo_parallel
@@ -188,10 +189,12 @@ def test_concurrent_match_counts_against_targets_in_one_directory_stay_separate(
     monkeypatch.setattr(subprocess, "run", fake.run)
     counts = _in_threads(lambda t: match_count(q, t, meme_bin=bindir), [(t0,), (t1,)])
     assert counts == [1, 2]
-    assert sorted(fake.ocs) == [
-        str(q.parent / "tomtom_vs_null_0"),
-        str(q.parent / "tomtom_vs_null_1"),
-    ]
+    assert sorted(fake.ocs) == sorted(
+        [
+            str(_default_outdir(q, t0)),
+            str(_default_outdir(q, t1)),
+        ]
+    )
 
     # The same comparison, null targets as files in one directory.
     q, t0, t1 = _null_targets(tmp_path / "shared", shared_dir=True)
@@ -236,7 +239,9 @@ def test_sequential_match_counts_keep_each_targets_table_on_disk(tmp_path, monke
         tables[str(t1)] = _tt_table("Q1", "Q2")
         assert match_count(q, t0, meme_bin=bindir) == 1
         assert match_count(q, t1, meme_bin=bindir) == 2
-        on_disk = sorted(p.read_text() for p in q.parent.glob("tomtom_vs_*/tomtom.tsv"))
+        on_disk = sorted(
+            p.read_text() for p in q.parent.glob("tomtom_*_vs_*/tomtom.tsv")
+        )
         assert on_disk == sorted([_tt_table("Q1"), _tt_table("Q1", "Q2")]), (
             f"shared_dir={shared}: {len(on_disk)} table(s) on disk for 2 comparisons"
         )

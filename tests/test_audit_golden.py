@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from memewrap.tomtom import _default_outdir
 from memewrap.ame import AME_SHUFFLE, AmeError, read_ame, run_ame
 from memewrap.fimo import (
     NO_QVALUES_IN_TEXT_MODE,
@@ -467,8 +468,9 @@ def test_targets_in_one_directory_get_their_own_default_outdirs(tmp_path, fake, 
     (b,) = _files(tmp_path / "rep_b", "streme.txt")
     assert match_count(q, a, meme_bin=bindir) == 1
     assert match_count(q, b, meme_bin=bindir) == 1
-    assert fake.argvs[0][2] == str(tmp_path / "q" / "tomtom_vs_rep_a")
-    assert fake.argvs[1][2] == str(tmp_path / "q" / "tomtom_vs_rep_b")
+    assert _default_outdir(q, a) != _default_outdir(q, b)
+    assert fake.argvs[0][2] == str(_default_outdir(q, a))
+    assert fake.argvs[1][2] == str(_default_outdir(q, b))
 
     # A permutation test's null sets as sibling files: observed, then a null.
     observed, null = _files(tmp_path / "sets", "observed.meme", "null_001.meme")

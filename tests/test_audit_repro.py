@@ -620,7 +620,7 @@ def test_the_command_line_is_a_function_of_the_arguments_alone(tmp_path):
 def _tt_ids(root: Path, column: str) -> list[str]:
     """`column`'s first value in every default-outdir table under `root`."""
     return sorted(
-        read_tomtom(p)[column].iloc[0] for p in root.glob("tomtom_vs_*/tomtom.tsv")
+        read_tomtom(p)[column].iloc[0] for p in root.glob("tomtom_*_vs_*/tomtom.tsv")
     )
 
 
@@ -661,12 +661,6 @@ def test_targets_in_one_directory_do_not_share_a_default_outdir(tmp_path):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="match_count's default outdir ignores the query's file name, so two "
-    "queries in one directory against one target share it, despite the module "
-    "docstring saying it derives from both query and target",
-)
 def test_queries_in_one_directory_do_not_share_a_default_outdir(tmp_path):
     bindir = _bindir(tmp_path)
     target = tmp_path / "jaspar" / "plants.meme"

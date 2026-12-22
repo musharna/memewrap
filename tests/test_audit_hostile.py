@@ -985,7 +985,7 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
     def tables() -> dict[str, bytes]:
         return {
             d.name: (d / "tomtom.tsv").read_bytes()
-            for d in sorted(q.parent.glob("tomtom_vs_*"))
+            for d in sorted(q.parent.glob("tomtom_*_vs_*"))
         }
 
     # Positive control: the documented case, one target per directory. Only
@@ -996,7 +996,7 @@ def test_match_count_default_outdirs_do_not_collide_for_targets_in_one_directory
         t.write_bytes(q.read_bytes())
         assert match_count(q, t, meme_bin=f.bin_dir) == 1
     assert sorted(tables().values()) == sorted(table.values())
-    for d in q.parent.glob("tomtom_vs_*"):
+    for d in q.parent.glob("tomtom_*_vs_*"):
         (d / "tomtom.tsv").unlink()
         d.rmdir()
     # Two databases side by side in one directory.

@@ -36,6 +36,7 @@ import pandas as pd
 import pytest
 from conftest import completed
 
+from memewrap.tomtom import _default_outdir
 from memewrap import _table as table_module
 from memewrap import ame as ame_module
 from memewrap import fimo as fimo_module
@@ -845,7 +846,7 @@ def test_match_count_is_one_launch_and_one_parse_per_target(meter, tmp_path):
 
     assert counts == [1] * 10
     assert [r[r.index("-oc") + 1] for r in meter.runs] == [
-        str(tmp_path / f"tomtom_vs_null_{i}") for i in range(10)
+        str(_default_outdir(q, t)) for t in targets
     ]
     assert meter.lookups == ["tomtom"] * 10
     # Each call opens its tomtom.tsv once and parses the read lines once.

@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from conftest import completed, write_fasta
+from memewrap.tomtom import _default_outdir
 from memewrap.ame import AME_DTYPES, AmeError, run_ame
 from memewrap.fimo import FimoError, run_fimo, run_fimo_parallel
 from memewrap.motifdb import verify_meme_db
@@ -241,7 +242,7 @@ def test_tomtom_the_same_count_twice_gives_one_count_one_dir_one_argv(
     assert match_count(q, t, meme_bin=bindir) == 1
     assert match_count(q, t, meme_bin=bindir) == 1
 
-    auto = tmp_path / "q" / "tomtom_vs_obs"
+    auto = _default_outdir(q, t)
     expected = [
         *(str(bindir / "tomtom"), "-oc", str(auto), "-no-ssc", "-thresh", "1.0"),
         *("-dist", "ed", "-min-overlap", "4", str(q), str(t)),
@@ -334,7 +335,7 @@ def test_match_count_two_targets_in_one_directory_do_not_share_an_outdir(
     assert match_count(q, b, meme_bin=bindir) == 1
     assert sorted(
         Path(argv[argv.index("-oc") + 1]).name for argv in fake_run.argvs
-    ) == ["tomtom_vs_run_a", "tomtom_vs_run_b"]
+    ) == sorted(_default_outdir(q, t).name for t in (a, b))
 
     jaspar = _meme_file(tmp_path / "db" / "jaspar.meme")
     hocomoco = _meme_file(tmp_path / "db" / "hocomoco.meme")

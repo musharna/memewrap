@@ -25,6 +25,7 @@ from both query and target.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import os
 import subprocess
@@ -196,6 +197,33 @@ def read_tomtom(tsv: str | os.PathLike) -> pd.DataFrame:
     )
 
 
+def _default_outdir(query: Path, target: Path) -> Path:
+    """The directory match_count runs one comparison in when given none.
+
+    The names are for the reader; the code keeps comparisons apart. Names alone
+    did not: shuffle_1/out/streme.txt and shuffle_2/out/streme.txt are both
+    "out". It is taken over the target's path FROM the query's directory, so
+    the name survives moving the two together.
+    """
+    # STREME always writes the generic `streme.txt`, so for that file the
+    # directory alone names the run.
+    parts = [target.parent.name]
+    if target.name != _GENERIC_TARGET_NAME:
+        parts.append(target.stem)
+    tag = "_".join(p for p in parts if p) or target.stem
+    path = os.path.relpath(target, query.parent)
+    key = os.fsencode(query.name) + b"\0" + os.fsencode(path)
+    code = hashlib.sha256(key).hexdigest()[:8]
+    return query.parent / f"tomtom_{_clip(query.stem)}_vs_{_clip(tag)}_{code}"
+
+
+def _clip(name: str) -> str:
+    """`name` cut to 100 bytes, so two of them stay under the 255-byte limit
+    filesystems put on a directory name."""
+    raw = os.fsencode(name)
+    return name if len(raw) <= 100 else raw[:100].decode("utf-8", "ignore")
+
+
 def match_count(
     query: str | os.PathLike,
     target: str | os.PathLike,
@@ -229,12 +257,12 @@ def match_count(
     comparison, re-filterable without re-running, and the pandas filter is the
     one that decides the count.
 
-    `outdir` defaults to a directory beside the query, named for the target, so
-    repeated calls with one query and many targets do not overwrite each other:
-    `tomtom_vs_<dir>_<stem>` for `<dir>/<stem>.meme`, and `tomtom_vs_<dir>` for
-    a STREME `<dir>/streme.txt`. Two queries in one directory against one
-    target share it, as do `streme.txt` targets whose directories share a
-    name; pass `outdir` for those.
+    `outdir` defaults to a directory beside the query, one per comparison, so
+    no two of them overwrite each other: `tomtom_<query>_vs_<dir>_<stem>_<code>`
+    for a target `<dir>/<stem>.meme`, and `tomtom_<query>_vs_<dir>_<code>` for a
+    STREME `<dir>/streme.txt`. `<code>` is 8 hex digits that differ whenever the
+    query's file name or the target's path does; repeating a comparison reuses
+    its directory.
     """
     for name, value in (("q_thresh", q_thresh), ("tomtom_thresh", tomtom_thresh)):
         # NaN is the one number unequal to itself. Every comparison with it is
@@ -249,16 +277,7 @@ def match_count(
         )
     query, target = Path(query), Path(target)
     if outdir is None:
-        # Name from the target's parent directory AND its file name. STREME
-        # always writes the generic `streme.txt`, so for that file the
-        # directory alone names the run; any other file name is part of the
-        # target's identity -- null sets saved side by side as
-        # nulls/null_1.meme, nulls/null_2.meme differ only in it.
-        parts = [target.parent.name]
-        if target.name != _GENERIC_TARGET_NAME:
-            parts.append(target.stem)
-        tag = "_".join(p for p in parts if p) or target.stem
-        outdir = query.parent / f"tomtom_vs_{tag}"
+        outdir = _default_outdir(query, target)
 
     tsv = run_tomtom(
         query, target, outdir, thresh=tomtom_thresh, no_ssc=True, meme_bin=meme_bin
