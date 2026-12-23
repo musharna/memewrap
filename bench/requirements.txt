@@ -4,5 +4,5 @@
 pymemesuite==0.1.0a4
 memelite==0.5.0
 lightmotif==0.10.1
-tooluniverse==1.6.3
+tooluniverse==1.6.4
 pystreme @ git+https://github.com/vmindel/pystreme@13967a3ea836886a33e4eeba26c6d875759f20eb
